@@ -75,7 +75,7 @@ public partial class MainWin
         p.Children.Add(new TextBlock { Text = "Quelques étapes et tu peux jouer. Tout se change plus tard dans les réglages.", Foreground = MutedBrush, FontSize = 13, Margin = new Thickness(0, 4, 0, 18) });
 
         var gameErr = Ops.CheckGame(cfg.GameExe);
-        Step(p, 1, "Ton jeu", gameErr == null ? cfg.GameExe : "Sélectionne le fichier game_scarlett_master.exe, dans le dossier de ton jeu.",
+        Step(p, 1, "Ton jeu", gameErr == null ? cfg.GameExe : "Sélectionne game_scarlett_master.exe DANS le dossier de ton jeu : celui qui est rangé avec MicrosoftGame.Config et les fichiers .rpf, pas une copie posée à côté.",
             gameErr == null, gameErr == null ? "Changer" : "Choisir le .exe du jeu", () => { PickGame(); RefreshSetup(); });
 
         bool gpuOk = Vendor == "amd" || Vendor == "nvidia";
@@ -117,7 +117,7 @@ public partial class MainWin
         badge.Child = new TextBlock { Text = ok ? "✓" : n.ToString(), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Foreground = ok ? OkBrush : new SolidColorBrush(Color.FromRgb(0xFF, 0x7A, 0xA8)), FontWeight = FontWeights.Bold };
         var sp = new StackPanel();
         sp.Children.Add(new TextBlock { Text = title, FontSize = 15, FontWeight = FontWeights.SemiBold });
-        sp.Children.Add(new TextBlock { Text = text, FontSize = 12.5, Foreground = MutedBrush, Margin = new Thickness(0, 3, 0, 0) });
+        sp.Children.Add(new TextBlock { Text = text, FontSize = 12.5, Foreground = MutedBrush, Margin = new Thickness(0, 3, 0, 0), TextWrapping = TextWrapping.Wrap });
         Grid.SetColumn(sp, 1);
         g.Children.Add(badge); g.Children.Add(sp);
         b.Child = g;

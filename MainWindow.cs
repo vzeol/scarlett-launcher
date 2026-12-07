@@ -963,9 +963,19 @@ public partial class MainWin : Window
         };
         if (File.Exists(cfg.GameExe)) dlg.InitialDirectory = Path.GetDirectoryName(cfg.GameExe);
         if (dlg.ShowDialog(this) != true) return;
-        var err = Ops.CheckGame(dlg.FileName);
-        if (err != null) { MessageBox.Show(err, "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
-        cfg.GameExe = dlg.FileName; cfg.Save();
+        var pick = dlg.FileName;
+        var err = Ops.CheckGame(pick);
+        if (err != null)
+        {
+            // Erreur classique : un .exe copie a cote du dossier du jeu au lieu de celui qui est dedans.
+            var near = Ops.FindGameNear(pick);
+            if (near == null) { MessageBox.Show(err + "\n\n" + Ops.GameLayoutHelp, "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+            var ok = MessageBox.Show($"Ce .exe n'est pas dans le dossier du jeu : les fichiers du jeu (.rpf, MicrosoftGame.Config) ne sont pas à côté de lui.\n\nLe bon a été trouvé ici :\n{near}\n\nUtiliser celui-là ?",
+                "Scarlett Launcher", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (ok != MessageBoxResult.Yes) return;
+            pick = near;
+        }
+        cfg.GameExe = pick; cfg.Save();
         foreach (var i in installs) { try { Ops.WriteGameDir(i, cfg.GameExe); } catch { } }
         RefreshAll();
     }

@@ -25,7 +25,7 @@ namespace ScarlettLauncher;
 public static class SelfUpdate
 {
     // A changer a chaque release (tag GitHub "v" + cette valeur).
-    public const string VersionText = "1.1.2";
+    public const string VersionText = "1.1.3";
     public const string Repo = "vzeol/scarlett-launcher";
 
     public static Version Current => typeof(SelfUpdate).Assembly.GetName().Version;
@@ -505,8 +505,43 @@ public static class Ops
         if (!Path.GetFileName(exe).Equals("game_scarlett_master.exe", StringComparison.OrdinalIgnoreCase)) return "Ce n'est pas le bon fichier : il faut game_scarlett_master.exe.";
         var dir = Path.GetDirectoryName(exe);
         if (!File.Exists(Path.Combine(dir, "MicrosoftGame.Config")) || !Directory.EnumerateFiles(dir, "*.rpf").Any())
-            return "Les fichiers du jeu (.rpf, MicrosoftGame.Config) ne sont pas à côté de ce .exe.";
+            return "Ce .exe n'est pas dans le dossier du jeu : les fichiers .rpf et MicrosoftGame.Config doivent être à côté de lui.";
         return null;
+    }
+
+    public const string GameLayoutHelp =
+        "Le .exe à choisir est celui qui se trouve DANS le dossier du jeu, au même niveau que MicrosoftGame.Config et les fichiers .rpf. " +
+        "Une copie du .exe posée ailleurs (un dossier au-dessus, sur le bureau…) ne marche pas.";
+
+    // Cherche un game_scarlett_master.exe valable dans le dossier choisi, ses sous-dossiers (3 niveaux) et le dossier parent.
+    public static string FindGameNear(string exe)
+    {
+        if (string.IsNullOrEmpty(exe)) return null;
+        var dir = File.Exists(exe) ? Path.GetDirectoryName(exe) : exe;
+        if (!Directory.Exists(dir)) return null;
+        string Scan(string d, int depth)
+        {
+            var c = Path.Combine(d, "game_scarlett_master.exe");
+            if (CheckGame(c) == null) return c;
+            if (depth == 0) return null;
+            try
+            {
+                foreach (var sub in Directory.EnumerateDirectories(d))
+                {
+                    var name = Path.GetFileName(sub).ToLowerInvariant();
+                    if (name.StartsWith("$") || name == "windows") continue;
+                    var r = Scan(sub, depth - 1);
+                    if (r != null) return r;
+                }
+            }
+            catch { }
+            return null;
+        }
+        var found = Scan(dir, 3);
+        var parent = Path.GetDirectoryName(dir);
+        if (found == null && parent != null && CheckGame(Path.Combine(parent, "game_scarlett_master.exe")) == null)
+            found = Path.Combine(parent, "game_scarlett_master.exe");
+        return found;
     }
 
     public static void WriteGameDir(Install i, string exe)
