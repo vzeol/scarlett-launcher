@@ -331,7 +331,11 @@ public partial class MainWin : Window
         F<Button>("CloseBtn").Click += (s, e) => Close();
         F<Button>("SetBtn").Click += (s, e) => Show("Set");
         F<Button>("SetBack").Click += (s, e) => { Show("Home"); RefreshHome(); };
-        F<Button>("UpdBack").Click += (s, e) => Show("Home");
+        F<Button>("UpdBack").Click += (s, e) =>
+        {
+            if (cameFromSetup) { cameFromSetup = false; Show("Setup"); RefreshSetup(); }
+            else Show("Home");
+        };
         F<Button>("LogsBtn").Click += (s, e) => { Show("Journal"); RefreshJournal(true); };
         F<Button>("PlayBtn").Click += async (s, e) => await OnPlay();
         F<Button>("UpdPill").Click += (s, e) => OnUpdPill();
@@ -510,6 +514,7 @@ public partial class MainWin : Window
     Install InstalledLatest => InstalledOf(latest);
     Install InstalledOf(Release r) => r == null ? null : installs.FirstOrDefault(i => i.Tag == r.Tag);
     List<Release> releases = new();
+    bool cameFromSetup; // page des versions ouverte depuis l'assistant : on y revient apres l'install
     Release shown; // version affichee sur la page des mises a jour (choisie dans la liste)
 
     void RefreshUpdPill(string text = null)
@@ -528,6 +533,7 @@ public partial class MainWin : Window
 
     async void OnUpdPill()
     {
+        cameFromSetup = false;
         if (latest == null) { await CheckUpdates(); if (latest == null) return; }
         FillUpdatePage();
         Show("Upd");
@@ -543,16 +549,19 @@ public partial class MainWin : Window
         F<TextBlock>("UpdSub").Text = $"Publiée le {shown.Published:dd/MM/yyyy}  ·  officielle (github.com/larpcity/larp)  ·  {shown.ZipSize / 1048576} Mo  ·  pour carte {(Vendor == "amd" ? "AMD" : "NVIDIA")}";
         F<TextBlock>("UpdNotes").Text = shown.ShortNotes();
         var warn = new List<string>();
-        if (shown.Prerelease) warn.Add("Version de test (pré-version) : elle peut avoir des bugs. Ta version actuelle est gardée, tu pourras y revenir dans les réglages.");
+        bool otherKept = cur != null && (inst == null || inst.Dir != cur.Dir);
+        if (shown.Prerelease) warn.Add("Version de test (pré-version) : elle peut avoir des bugs." + (otherKept ? " Ta version actuelle est gardée, tu pourras y revenir dans les réglages." : ""));
         if (shown.FullShaderRebuild) warn.Add("Shaders recompilés au premier lancement (quelques minutes).");
         if (shown.Sha256 == "") warn.Add("Le dépôt ne publie pas d'empreinte pour ce fichier : il ne pourra pas être vérifié.");
         F<TextBlock>("UpdWarn").Text = string.Join("\n", warn);
         var btn = F<Button>("UpdInstall");
         if (inst != null)
         {
-            btn.Content = cur != null && inst.Dir == cur.Dir ? "Déjà utilisée" : "Utiliser cette version";
-            btn.IsEnabled = cur == null || inst.Dir != cur.Dir;
-            F<TextBlock>("UpdStatus").Text = "Déjà installée dans « " + inst.Folder + " ».";
+            bool used = cur != null && inst.Dir == cur.Dir;
+            // Plus de bouton mort une fois installee : on propose la suite (assistant ou accueil).
+            btn.Content = used ? (cameFromSetup ? "Continuer la configuration  →" : "C'est bon : retour à l'accueil") : "Utiliser cette version";
+            btn.IsEnabled = !busy;
+            F<TextBlock>("UpdStatus").Text = used ? $"Installée et utilisée (dossier « {inst.Folder} »)." : $"Déjà installée dans « {inst.Folder} ».";
         }
         else { btn.Content = "Installer"; btn.IsEnabled = !busy; F<TextBlock>("UpdStatus").Text = "Elle sera installée à côté : rien n'est écrasé."; }
     }
@@ -562,6 +571,12 @@ public partial class MainWin : Window
         var rel = shown ?? latest;
         if (rel == null || busy) return;
         var inst = InstalledOf(rel);
+        if (inst != null && cur != null && inst.Dir == cur.Dir)
+        {
+            if (cameFromSetup) { cameFromSetup = false; Show("Setup"); RefreshSetup(); }
+            else { Show("Home"); RefreshAll(); }
+            return;
+        }
         if (inst != null) { SelectInstall(inst); FillUpdatePage(); return; }
         if (Running) { F<TextBlock>("UpdStatus").Text = "Ferme le jeu avant d'installer."; return; }
         busy = true; RefreshPlay();
@@ -573,9 +588,11 @@ public partial class MainWin : Window
             busy = false;
             installs = Install.Scan(Root);
             SelectInstall(installs.First(i => i.Dir == ni.Dir));
-            F<TextBlock>("UpdStatus").Text = $"Prêt : {rel.Tag} est maintenant la version utilisée."
+            // Les messages de progression arrivent en differe : on les laisse passer avant le message final.
+            await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Background);
+            FillUpdatePage();
+            F<TextBlock>("UpdStatus").Text = $"Prêt : {rel.Tag} est installée et c'est maintenant la version utilisée."
                 + (rel.FullShaderRebuild ? " Le premier lancement recompile les shaders." : "");
-            F<Button>("UpdInstall").Content = "Déjà utilisée";
         }
         catch (Exception ex)
         {

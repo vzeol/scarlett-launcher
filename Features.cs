@@ -83,7 +83,7 @@ public partial class MainWin
             : $"{gpu.Name} : carte non prise en charge officiellement. Tu peux forcer AMD ou NVIDIA dans les réglages.", gpuOk, null, null);
 
         Step(p, 3, "larp, le moteur qui fait tourner le jeu", cur != null ? $"Installé : {cur.Label}" : "Pas encore installé. Le launcher télécharge la bonne version pour ta carte.",
-            cur != null, cur != null ? null : "Installer larp", async () => { Show("Upd"); await CheckUpdates(); });
+            cur != null, cur != null ? null : "Installer larp", async () => { cameFromSetup = true; Show("Upd"); await CheckUpdates(); });
 
         bool presetOk = new[] { "bas", "moyen", "eleve", "ultra" }.Contains(cfg.Preset);
         var card = StepCard(p, 4, "Qualité graphique", "Choisis selon ta carte, tu pourras affiner plus tard.", presetOk);
