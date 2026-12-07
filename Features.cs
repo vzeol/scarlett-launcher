@@ -1,0 +1,517 @@
+// Fonctions "confort" : fenetre redimensionnable, assistant, journal, saves, stockage, controles, outils.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Reflection;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Shell;
+
+namespace ScarlettLauncher;
+
+public partial class MainWin
+{
+    static readonly SolidColorBrush MutedBrush = new(Color.FromRgb(0x9A, 0x93, 0xA8));
+    static readonly SolidColorBrush OkBrush = new(Color.FromRgb(0x6B, 0xE0, 0x9E));
+    static readonly SolidColorBrush BadBrush = new(Color.FromRgb(0xFF, 0x6B, 0x6B));
+    static readonly SolidColorBrush WarnBrush = new(Color.FromRgb(0xFF, 0xB4, 0x54));
+
+    string BackupDir => Path.Combine(Config.Dir, "Sauvegardes");
+
+    Button SmallBtn(string text, Action onClick, Panel into)
+    {
+        var b = new Button { Content = text, Style = (Style)root.FindResource("Btn"), Margin = new Thickness(0, 0, 8, 8), Padding = new Thickness(12, 6, 12, 6) };
+        b.Click += (s, e) => { try { onClick(); } catch (Exception ex) { MessageBox.Show(ex.Message, "Scarlett Launcher : erreur"); } };
+        into.Children.Add(b);
+        return b;
+    }
+
+    // ---------------- Fenetre : redimensionnable, plus grande, taille retenue
+    void InitWindow()
+    {
+        WindowChrome.SetWindowChrome(this, new WindowChrome
+        {
+            CaptionHeight = 40, ResizeBorderThickness = new Thickness(6),
+            GlassFrameThickness = new Thickness(0), CornerRadius = new CornerRadius(0), UseAeroCaptionButtons = false,
+        });
+        foreach (var n in new[] { "MinBtn", "MaxBtn", "CloseBtn" }) WindowChrome.SetIsHitTestVisibleInChrome(F<Button>(n), true);
+        MinWidth = 540; MinHeight = 600;
+        var wa = SystemParameters.WorkArea;
+        Width = Math.Min(cfg.WinW > 0 ? cfg.WinW : 780, wa.Width - 20);
+        Height = Math.Min(cfg.WinH > 0 ? cfg.WinH : 900, wa.Height - 20);
+        if (cfg.WinMax) WindowState = WindowState.Maximized;
+        F<Button>("MaxBtn").Click += (s, e) => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+        StateChanged += (s, e) =>
+        {
+            // Sans bordure Windows, une fenetre agrandie deborde de l'ecran de quelques pixels.
+            root.Margin = WindowState == WindowState.Maximized ? new Thickness(7) : new Thickness(0);
+            F<Button>("MaxBtn").Content = WindowState == WindowState.Maximized ? "❐" : "☐";
+        };
+        Closing += (s, e) =>
+        {
+            if (Program.Capturing) return;
+            cfg.WinMax = WindowState == WindowState.Maximized;
+            var b = WindowState == WindowState.Normal ? new Rect(Left, Top, Width, Height) : RestoreBounds;
+            cfg.WinW = Math.Round(b.Width); cfg.WinH = Math.Round(b.Height);
+            cfg.Save();
+        };
+    }
+
+    // ---------------- Assistant de premier lancement
+    bool NeedsSetup => Ops.CheckGame(cfg.GameExe) != null || cur == null;
+
+    void RefreshSetup()
+    {
+        var p = F<StackPanel>("SetupPanel");
+        p.Children.Clear();
+        p.Children.Add(new TextBlock { Text = "Bienvenue", FontSize = 30, FontWeight = FontWeights.Bold });
+        p.Children.Add(new TextBlock { Text = "Quelques étapes et tu peux jouer. Tout se change plus tard dans les réglages.", Foreground = MutedBrush, FontSize = 13, Margin = new Thickness(0, 4, 0, 18) });
+
+        var gameErr = Ops.CheckGame(cfg.GameExe);
+        Step(p, 1, "Ton jeu", gameErr == null ? cfg.GameExe : "Sélectionne le fichier game_scarlett_master.exe, dans le dossier de ton jeu.",
+            gameErr == null, gameErr == null ? "Changer" : "Choisir le .exe du jeu", () => { PickGame(); RefreshSetup(); });
+
+        bool gpuOk = Vendor == "amd" || Vendor == "nvidia";
+        Step(p, 2, "Ta carte graphique", gpuOk ? $"{gpu.Name} : les versions {(Vendor == "amd" ? "AMD" : "NVIDIA")} de larp seront utilisées."
+            : $"{gpu.Name} : carte non prise en charge officiellement. Tu peux forcer AMD ou NVIDIA dans les réglages.", gpuOk, null, null);
+
+        Step(p, 3, "larp, le moteur qui fait tourner le jeu", cur != null ? $"Installé : {cur.Label}" : "Pas encore installé. Le launcher télécharge la bonne version pour ta carte.",
+            cur != null, cur != null ? null : "Installer larp", async () => { Show("Upd"); await CheckUpdates(); });
+
+        var card = StepCard(p, 4, "Qualité graphique", "Choisis selon ta carte, tu pourras affiner plus tard.", true);
+        var w = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+        foreach (var (id, label) in new[] { ("bas", "Bas"), ("moyen", "Moyen"), ("eleve", "Élevé"), ("ultra", "Ultra") })
+        {
+            var rb = new RadioButton { Content = label + (id == Recommended ? "  (recommandé)" : ""), GroupName = "setup_preset", Style = (Style)root.FindResource("Pill"), IsChecked = cfg.Preset == id };
+            rb.Checked += (s, e) => { var v = Ops.PresetValues(id); cfg.SeriesS = v.s; cfg.Upscale = v.up; cfg.Textures = v.tex; cfg.Preset = id; cfg.Save(); ApplyGraphicsNow(); };
+            w.Children.Add(rb);
+        }
+        card.Children.Add(w);
+
+        var go = new Button { Content = "C'est prêt : aller jouer", Style = (Style)root.FindResource("Btn"), Foreground = Brushes.White, Padding = new Thickness(26, 12, 26, 12), FontSize = 15, Margin = new Thickness(0, 22, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, IsEnabled = gameErr == null && cur != null };
+        go.Background = new SolidColorBrush(Color.FromRgb(0xFF, 0x4F, 0x8B));
+        go.Click += (s, e) => { Show("Home"); RefreshAll(); };
+        p.Children.Add(go);
+        var skip = new Button { Content = "Passer", Style = (Style)root.FindResource("Link"), Margin = new Thickness(0, 12, 0, 0), HorizontalAlignment = HorizontalAlignment.Left };
+        skip.Click += (s, e) => { Show("Home"); RefreshAll(); };
+        p.Children.Add(skip);
+    }
+
+    StackPanel StepCard(Panel into, int n, string title, string text, bool ok)
+    {
+        var b = new Border { Background = new SolidColorBrush(Color.FromRgb(0x1D, 0x19, 0x26)), CornerRadius = new CornerRadius(12), Padding = new Thickness(16, 12, 16, 12), Margin = new Thickness(0, 0, 0, 10) };
+        var g = new Grid();
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition());
+        var badge = new Border { Width = 28, Height = 28, CornerRadius = new CornerRadius(14), Background = ok ? new SolidColorBrush(Color.FromRgb(0x1F, 0x4A, 0x36)) : new SolidColorBrush(Color.FromRgb(0x3A, 0x1E, 0x33)), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 0, 12, 0) };
+        badge.Child = new TextBlock { Text = ok ? "✓" : n.ToString(), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Foreground = ok ? OkBrush : new SolidColorBrush(Color.FromRgb(0xFF, 0x7A, 0xA8)), FontWeight = FontWeights.Bold };
+        var sp = new StackPanel();
+        sp.Children.Add(new TextBlock { Text = title, FontSize = 15, FontWeight = FontWeights.SemiBold });
+        sp.Children.Add(new TextBlock { Text = text, FontSize = 12.5, Foreground = MutedBrush, Margin = new Thickness(0, 3, 0, 0) });
+        Grid.SetColumn(sp, 1);
+        g.Children.Add(badge); g.Children.Add(sp);
+        b.Child = g;
+        into.Children.Add(b);
+        return sp;
+    }
+
+    void Step(Panel into, int n, string title, string text, bool ok, string button, Action onClick)
+    {
+        var sp = StepCard(into, n, title, text, ok);
+        if (button != null)
+        {
+            var w = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+            SmallBtn(button, onClick, w);
+            sp.Children.Add(w);
+        }
+    }
+
+    // ---------------- Journal integre
+    bool journalErrorsOnly;
+    string lastJournal = "";
+
+    void BuildJournalButtons()
+    {
+        var w = F<WrapPanel>("JrnButtons");
+        SmallBtn("Créer un rapport de bug (zip)", async () => await MakeReport(), w);
+        SmallBtn("Ouvrir le dossier des logs", () => { if (cur != null) { Directory.CreateDirectory(cur.LogsDir); Process.Start("explorer.exe", $"\"{cur.LogsDir}\""); } }, w);
+        Button filter = null;
+        filter = SmallBtn("Erreurs seulement", () =>
+        {
+            journalErrorsOnly = !journalErrorsOnly;
+            filter.Content = journalErrorsOnly ? "Tout afficher" : "Erreurs seulement";
+            RefreshJournal(true);
+        }, w);
+        F<Button>("JrnBack").Click += (s, e) => Show("Home");
+    }
+
+    void RefreshJournal(bool force)
+    {
+        var sub = F<TextBlock>("JrnSub");
+        if (cur == null) { sub.Text = "Aucune version de larp."; F<TextBlock>("JrnText").Text = ""; return; }
+        var err = Path.Combine(cur.LogsDir, "play.log.err");
+        var main = Path.Combine(cur.LogsDir, "play.log");
+        var file = File.Exists(err) && (!File.Exists(main) || File.GetLastWriteTime(err) >= File.GetLastWriteTime(main)) ? err : main;
+        if (!File.Exists(file)) { sub.Text = "Pas encore de journal : lance le jeu une fois."; F<TextBlock>("JrnText").Text = ""; return; }
+        string text;
+        try
+        {
+            using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            var take = (int)Math.Min(fs.Length, 600_000);
+            fs.Seek(fs.Length - take, SeekOrigin.Begin);
+            var buf = new byte[take];
+            int got = fs.Read(buf, 0, take);
+            text = Encoding.UTF8.GetString(buf, 0, got);
+        }
+        catch { return; }
+        var lines = text.Replace("\r", "").Split('\n').Skip(1)
+            .Select(l => Regex.Replace(l, @"^\d{4}-\d\d-\d\dT(\d\d:\d\d:\d\d)\.\d+Z\s+", "$1  "))
+            .Where(l => l.Trim() != "");
+        if (journalErrorsOnly) lines = lines.Where(l => Regex.IsMatch(l, @"\b(WARN|ERROR|panic|crash|failed)\b", RegexOptions.IgnoreCase));
+        var shown = string.Join("\n", lines.ToList() is var all ? all.Skip(Math.Max(0, all.Count - 400)) : lines);
+        sub.Text = $"{cur.Folder}  ·  {Path.GetFileName(file)}  ·  modifié à {File.GetLastWriteTime(file):HH:mm:ss}" + (Running ? "  ·  en direct" : "");
+        if (!force && shown == lastJournal) return;
+        lastJournal = shown;
+        var sv = F<ScrollViewer>("JrnScroll");
+        bool atEnd = sv.VerticalOffset >= sv.ScrollableHeight - 4;
+        F<TextBlock>("JrnText").Text = shown == "" ? "(rien à afficher)" : shown;
+        if (atEnd || force) sv.ScrollToEnd();
+    }
+
+    async Task MakeReport()
+    {
+        if (cur == null) return;
+        var st = F<TextBlock>("JrnStatus");
+        st.Text = "Création du rapport…";
+        var before = DateTime.Now.AddSeconds(-2);
+        var psi = new ProcessStartInfo(Path.Combine(cur.Dir, "bin", "larp.exe"), "zip-logs")
+        {
+            WorkingDirectory = cur.Dir, UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardOutput = true, RedirectStandardError = true,
+        };
+        psi.EnvironmentVariables["LARP_DATA_DIR"] = Path.Combine(cur.Dir, "data");
+        psi.EnvironmentVariables["LARP_CACHE_DIR"] = Path.Combine(cur.Dir, "cache");
+        var outText = await Task.Run(() =>
+        {
+            using var p = Process.Start(psi);
+            var o = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
+            p.WaitForExit(60000);
+            return o;
+        });
+        var m = Regex.Match(outText, @"[A-Za-z]:\\[^\r\n""]+?\.zip");
+        var zip = m.Success ? m.Value.Trim() : Directory.EnumerateFiles(cur.Dir, "*.zip", SearchOption.AllDirectories)
+            .Where(f => File.GetLastWriteTime(f) >= before).OrderByDescending(File.GetLastWriteTime).FirstOrDefault();
+        if (zip != null && File.Exists(zip))
+        {
+            st.Text = "Rapport créé (sans ton nom d'utilisateur Windows) : " + zip + ". Joins-le à un signalement sur github.com/larpcity/larp/issues.";
+            Process.Start("explorer.exe", $"/select,\"{zip}\"");
+        }
+        else st.Text = "Rapport non trouvé. Sortie de larp : " + outText.Trim();
+    }
+
+    // ---------------- Fermeture propre, temps de jeu
+    DateTime? sessionStart;
+    string sessionFolder;
+
+    async Task CloseGameNicely()
+    {
+        var ok = MessageBox.Show("Fermer le jeu ?\n\nSauvegarde d'abord en jeu : ce qui n'est pas sauvegardé sera perdu.",
+            "Scarlett Launcher", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (ok != MessageBoxResult.Yes) return;
+        F<Button>("PlayBtn").IsEnabled = false;
+        F<TextBlock>("Status").Text = "Fermeture du jeu…";
+        foreach (var p in Ops.Larps())
+        {
+            try
+            {
+                p.CloseMainWindow();
+                if (await Task.Run(() => p.WaitForExit(20000))) continue;
+                var force = MessageBox.Show("Le jeu ne se ferme pas tout seul. Forcer la fermeture ?\n\n(Non = attendre encore.)",
+                    "Scarlett Launcher", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+                if (force == MessageBoxResult.Yes) p.Kill();
+            }
+            catch { }
+        }
+        RefreshPlay();
+    }
+
+    void OnRunningChanged(bool running)
+    {
+        if (running) { sessionStart = DateTime.Now; sessionFolder = cur?.Folder; return; }
+        if (sessionStart is DateTime t && sessionFolder != null)
+        {
+            var minutes = (DateTime.Now - t).TotalMinutes;
+            cfg.Playtime[sessionFolder] = (cfg.Playtime.TryGetValue(sessionFolder, out var m) ? m : 0) + minutes;
+            cfg.Save();
+        }
+        sessionStart = null;
+    }
+
+    string PlaytimeText()
+    {
+        if (cur == null || !cfg.Playtime.TryGetValue(cur.Folder, out var m) || m < 1) return "";
+        var h = (int)(m / 60);
+        return h > 0 ? $"  ·  {h} h {(int)(m % 60):00} de jeu" : $"  ·  {(int)m} min de jeu";
+    }
+
+    // ---------------- Saves : sauvegarde, restauration
+    string BackupSaves(bool auto)
+    {
+        if (cur == null) return null;
+        var saves = Path.Combine(cur.DataDir, "saves");
+        if (!Directory.Exists(saves) || !Directory.EnumerateFiles(saves, "*", SearchOption.AllDirectories).Any()) return null;
+        Directory.CreateDirectory(BackupDir);
+        var zip = Path.Combine(BackupDir, $"{(auto ? "auto_" : "")}{cur.Folder}_{DateTime.Now:yyyy-MM-dd_HH'h'mm'm'ss}.zip");
+        using (var z = ZipFile.Open(zip, ZipArchiveMode.Create))
+        {
+            foreach (var top in new[] { "saves", "storage" })
+            {
+                var dir = Path.Combine(cur.DataDir, top);
+                if (!Directory.Exists(dir)) continue;
+                foreach (var f in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
+                    z.CreateEntryFromFile(f, f.Substring(cur.DataDir.Length + 1).Replace('\\', '/'));
+            }
+        }
+        if (auto)
+            foreach (var old in Directory.GetFiles(BackupDir, "auto_*.zip").OrderByDescending(File.GetLastWriteTime).Skip(10))
+                try { File.Delete(old); } catch { }
+        return zip;
+    }
+
+    void AutoBackup()
+    {
+        if (!cfg.AutoBackup) return;
+        try { BackupSaves(true); } catch { }
+    }
+
+    void RestoreSaves()
+    {
+        if (cur == null) return;
+        if (Running) { MessageBox.Show("Ferme le jeu d'abord.", "Scarlett Launcher"); return; }
+        Directory.CreateDirectory(BackupDir);
+        var dlg = new Microsoft.Win32.OpenFileDialog { Title = "Choisis une sauvegarde", Filter = "Sauvegardes (*.zip)|*.zip", InitialDirectory = BackupDir };
+        if (dlg.ShowDialog(this) != true) return;
+        var ok = MessageBox.Show($"Restaurer « {Path.GetFileName(dlg.FileName)} » dans « {cur.Folder} » ?\n\nTes saves actuelles sont d'abord mises de côté (rien n'est supprimé).",
+            "Scarlett Launcher", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (ok != MessageBoxResult.Yes) return;
+        Ops.SetSavesAside(cur);
+        using (var z = ZipFile.OpenRead(dlg.FileName))
+            foreach (var e in z.Entries.Where(e => e.Name != "" && (e.FullName.StartsWith("saves/") || e.FullName.StartsWith("storage/"))))
+            {
+                var dest = Path.Combine(cur.DataDir, e.FullName.Replace('/', '\\'));
+                Directory.CreateDirectory(Path.GetDirectoryName(dest));
+                e.ExtractToFile(dest, true);
+            }
+        MessageBox.Show("Sauvegarde restaurée.", "Scarlett Launcher");
+        RefreshExtras();
+    }
+
+    // ---------------- Controles (controls.ini, lu au demarrage du jeu)
+    IEnumerable<Ops.GameOption> ControlOptions()
+    {
+        if (cur == null) yield break;
+        var file = Path.Combine(cur.Dir, "controls.ini");
+        var example = Path.Combine(cur.Dir, "controls.example.ini");
+        string Val(string key, string def) => Ops.ReadFlat(file, key) ?? Ops.ReadFlat(example, key) ?? def;
+        Ops.GameOption Opt(string key, string def, params string[] values)
+        {
+            var o = new Ops.GameOption { Key = key, File = file, Value = Val(key, def), Values = values.ToList(), NextStart = true };
+            if (!o.Values.Contains(o.Value)) o.Values.Insert(0, o.Value);
+            return o;
+        }
+        yield return Opt("vehicle_auto_center", "1", "1", "auto", "0");
+        yield return Opt("sensitivity", "1.0", "0.25", "0.5", "0.75", "1.0", "1.25", "1.5", "2", "3");
+        yield return Opt("invert_y", "0", "0", "1");
+        yield return Opt("keyboard_driving", "1", "1", "0");
+    }
+
+    void EnsureControlsFile(string path)
+    {
+        if (Path.GetFileName(path) != "controls.ini" || File.Exists(path)) return;
+        var example = Path.Combine(Path.GetDirectoryName(path), "controls.example.ini");
+        if (File.Exists(example)) File.Copy(example, path); else File.WriteAllText(path, "");
+    }
+
+    static string ShowValue(string key, string v) => key switch
+    {
+        "perf_overlay" => v == "0" ? "Non" : v == "mini" ? "Petit" : "Moyen",
+        "invert_y" or "keyboard_driving" => v == "1" ? "Oui" : v == "0" ? "Non" : v,
+        "vehicle_auto_center" => v == "1" ? "Oui" : v == "0" ? "Non" : v == "auto" ? "Auto" : v,
+        _ => FrValue(v),
+    };
+
+    // ---------------- Onglet launcher : saves, stockage, outils
+    TextBlock savesInfo;
+    StackPanel storageList;
+    readonly Dictionary<string, (long total, long cache)> sizes = new();
+
+    void BuildExtras()
+    {
+        Fr["vehicle_auto_center"] = ("Recentrage de la caméra en véhicule", "Non = la caméra reste où tu l'as laissée. Au prochain démarrage.", "CONTRÔLES");
+        Fr["sensitivity"] = ("Sensibilité de la souris", "Au prochain démarrage.", "CONTRÔLES");
+        Fr["invert_y"] = ("Inverser l'axe vertical de la souris", "Au prochain démarrage.", "CONTRÔLES");
+        Fr["keyboard_driving"] = ("Conduite au clavier", "Les touches de déplacement accélèrent, freinent et dirigent. Au prochain démarrage.", "CONTRÔLES");
+
+        BuildJournalButtons();
+        var panel = launcherPanel;
+        Target = launcherPanel;
+
+        Section("SAUVEGARDES");
+        var w = new WrapPanel();
+        panel.Children.Add(w);
+        SmallBtn("Sauvegarder maintenant", () =>
+        {
+            var z = BackupSaves(false);
+            MessageBox.Show(z == null ? "Aucune save à sauvegarder." : "Sauvegarde créée :\n" + z, "Scarlett Launcher");
+            RefreshExtras();
+        }, w);
+        SmallBtn("Restaurer une sauvegarde…", RestoreSaves, w);
+        SmallBtn("Ouvrir le dossier des saves", () => { if (cur != null) { var d = Path.Combine(cur.DataDir, "saves"); Directory.CreateDirectory(d); Process.Start("explorer.exe", $"\"{d}\""); } }, w);
+        SmallBtn("Ouvrir les sauvegardes", () => { Directory.CreateDirectory(BackupDir); Process.Start("explorer.exe", $"\"{BackupDir}\""); }, w);
+        SmallBtn("Repartir de zéro (saves de côté)", () => { SavesAside(); RefreshExtras(); }, w);
+        savesInfo = Muted("", panel, 0);
+        Row("autobackup", "Sauvegarde automatique avant chaque partie", "Garde les 10 dernières dans le dossier Sauvegardes du launcher", v => { cfg.AutoBackup = v; cfg.Save(); });
+
+        Section("STOCKAGE");
+        storageList = new StackPanel();
+        panel.Children.Add(storageList);
+
+        Section("OUTILS");
+        var t = new WrapPanel();
+        panel.Children.Add(t);
+        SmallBtn("Créer un raccourci sur le bureau", CreateShortcut, t);
+        SmallBtn("Relancer l'assistant de configuration", () => { Show("Setup"); RefreshSetup(); }, t);
+        nvBtn = SmallBtn("Corriger les crashs « Device Lost » (NVIDIA)", NvProfile, t);
+        Row("autoupd", "Installer tout seul les mises à jour du launcher", "Au démarrage, jamais pendant une partie", v => { cfg.AutoUpdateLauncher = v; cfg.Save(); });
+    }
+
+    Button nvBtn;
+
+    void RefreshExtras()
+    {
+        if (savesInfo == null) return;
+        syncing = true;
+        switches["autobackup"].IsChecked = cfg.AutoBackup;
+        switches["autoupd"].IsChecked = cfg.AutoUpdateLauncher;
+        syncing = false;
+        nvBtn.Visibility = Vendor == "nvidia" ? Visibility.Visible : Visibility.Collapsed;
+
+        var n = Directory.Exists(BackupDir) ? Directory.GetFiles(BackupDir, "*.zip") : new string[0];
+        var last = n.OrderByDescending(File.GetLastWriteTime).FirstOrDefault();
+        savesInfo.Text = n.Length == 0 ? "Aucune sauvegarde pour l'instant." : $"{n.Length} sauvegarde(s), la dernière le {File.GetLastWriteTime(last):dd/MM à HH:mm}.";
+
+        storageList.Children.Clear();
+        bool run = Running;
+        foreach (var i in installs)
+        {
+            var g = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+            g.ColumnDefinitions.Add(new ColumnDefinition());
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            bool isCur = cur != null && i.Dir == cur.Dir;
+            sp.Children.Add(new TextBlock { Text = i.Folder + (isCur ? "  (utilisée)" : ""), FontSize = 13.5 });
+            var size = new TextBlock { FontSize = 12, Foreground = MutedBrush, Text = "Calcul de la taille…" };
+            sp.Children.Add(size);
+            g.Children.Add(sp);
+            var bw = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(bw, 1);
+            var inst = i;
+            SmallBtn("Ouvrir", () => Process.Start("explorer.exe", $"\"{inst.Dir}\""), bw);
+            var clr = SmallBtn("Vider le cache", () => ClearCache(inst), bw);
+            clr.IsEnabled = !run;
+            clr.ToolTip = "Si tu as des bugs graphiques : le cache de shaders va à la corbeille, il se reconstruit au prochain lancement (quelques minutes).";
+            if (!isCur) { var del = SmallBtn("Supprimer", () => DeleteInstall(inst), bw); del.IsEnabled = !run; }
+            g.Children.Add(bw);
+            storageList.Children.Add(g);
+            FillSize(inst.Dir, size);
+        }
+    }
+
+    void FillSize(string dir, TextBlock into)
+    {
+        void Show((long total, long cache) s) => into.Text = $"{Go(s.total)} au total, dont {Go(s.cache)} de cache de shaders";
+        if (sizes.TryGetValue(dir, out var known)) { Show(known); return; }
+        // Calcul en arriere-plan, affichage renvoye au fil de l'interface.
+        Task.Run(() => (DirSize(dir), DirSize(Path.Combine(dir, "cache")))).ContinueWith(t =>
+            Dispatcher.BeginInvoke(new Action(() => { sizes[dir] = t.Result; Show(t.Result); })));
+    }
+
+    static long DirSize(string d)
+    {
+        if (!Directory.Exists(d)) return 0;
+        try { return Directory.EnumerateFiles(d, "*", SearchOption.AllDirectories).Sum(f => { try { return new FileInfo(f).Length; } catch { return 0L; } }); }
+        catch { return 0; }
+    }
+
+    static string Go(long b) => b >= 1L << 30 ? $"{b / 1073741824.0:0.0} Go" : $"{b / 1048576} Mo";
+
+    static void ToRecycleBin(string dir) =>
+        Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory(dir, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+
+    void ClearCache(Install i)
+    {
+        var c = Path.Combine(i.Dir, "cache");
+        if (!Directory.Exists(c)) { MessageBox.Show("Pas de cache pour cette version.", "Scarlett Launcher"); return; }
+        var ok = MessageBox.Show($"Envoyer le cache de shaders de « {i.Folder} » à la corbeille ?\n\nIl se reconstruit tout seul au prochain lancement (quelques minutes). Utile en cas de bugs graphiques.",
+            "Scarlett Launcher", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (ok != MessageBoxResult.Yes) return;
+        ToRecycleBin(c);
+        sizes.Remove(i.Dir);
+        RefreshExtras();
+    }
+
+    void DeleteInstall(Install i)
+    {
+        var ok = MessageBox.Show($"Envoyer la version « {i.Folder} » à la corbeille ?\n\nSes saves partent avec elle : fais une sauvegarde avant si tu y tiens. Tu peux la récupérer depuis la corbeille.",
+            "Scarlett Launcher", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+        if (ok != MessageBoxResult.Yes) return;
+        ToRecycleBin(i.Dir);
+        sizes.Remove(i.Dir);
+        LoadInstalls();
+        cfg.Save();
+        RefreshAll();
+    }
+
+    void CreateShortcut()
+    {
+        var exe = SelfUpdate.ExePath;
+        var lnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), Path.GetFileNameWithoutExtension(exe) + ".lnk");
+        var t = Type.GetTypeFromProgID("WScript.Shell");
+        var sh = Activator.CreateInstance(t);
+        var l = t.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, sh, new object[] { lnk });
+        var lt = l.GetType();
+        lt.InvokeMember("TargetPath", BindingFlags.SetProperty, null, l, new object[] { exe });
+        lt.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, l, new object[] { Path.GetDirectoryName(exe) });
+        lt.InvokeMember("Save", BindingFlags.InvokeMethod, null, l, null);
+        MessageBox.Show("Raccourci créé sur le bureau.", "Scarlett Launcher");
+    }
+
+    void NvProfile()
+    {
+        if (cur == null) return;
+        var ok = MessageBox.Show("Régler le pilote NVIDIA pour larp (mémoire des shaders à 2048 Mo) ?\n\nÇa évite les plantages « Device Lost » (0x887A0005). Windows va demander l'accès administrateur. Ça ne touche qu'un profil du pilote créé pour larp.",
+            "Scarlett Launcher", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (ok != MessageBoxResult.Yes) return;
+        try
+        {
+            using var p = Process.Start(new ProcessStartInfo(Path.Combine(cur.Dir, "bin", "larp.exe"), "nv-profile --mb 2048") { UseShellExecute = true, Verb = "runas", WorkingDirectory = cur.Dir, WindowStyle = ProcessWindowStyle.Hidden });
+            p.WaitForExit(60000);
+            MessageBox.Show(p.ExitCode == 0 ? "Pilote NVIDIA réglé." : $"larp a répondu avec le code {p.ExitCode}.", "Scarlett Launcher");
+        }
+        catch (System.ComponentModel.Win32Exception) { MessageBox.Show("Annulé (accès administrateur refusé).", "Scarlett Launcher"); }
+    }
+
+    async Task MaybeAutoUpdate()
+    {
+        if (!cfg.AutoUpdateLauncher || !SelfUpdate.IsNewer(selfInfo) || Running || busy) return;
+        try { selfBusy = true; RefreshSelf(); await SelfUpdate.DownloadAndSwap(selfInfo); Application.Current.Shutdown(); }
+        catch (Exception ex) { selfBusy = false; selfError = "échec : " + ex.Message; RefreshSelf(); }
+    }
+}

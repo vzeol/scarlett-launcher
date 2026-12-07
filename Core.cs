@@ -25,7 +25,7 @@ namespace ScarlettLauncher;
 public static class SelfUpdate
 {
     // A changer a chaque release (tag GitHub "v" + cette valeur).
-    public const string VersionText = "1.0.0";
+    public const string VersionText = "1.1.0";
     public const string Repo = "vzeol/scarlett-launcher";
 
     public static Version Current => typeof(SelfUpdate).Assembly.GetName().Version;
@@ -107,6 +107,12 @@ public class Config
     public bool FastCompile { get; set; } = true;
     public bool PipelineWait { get; set; } = true;
     public bool Imported { get; set; }
+    public double WinW { get; set; }
+    public double WinH { get; set; }
+    public bool WinMax { get; set; }
+    public bool AutoUpdateLauncher { get; set; }
+    public bool AutoBackup { get; set; } = true;
+    public Dictionary<string, double> Playtime { get; set; } = new();
 
     [ScriptIgnore] public static string Dir => AppDomain.CurrentDomain.BaseDirectory;
     [ScriptIgnore] static string FilePath => Path.Combine(Dir, "launcher.json");

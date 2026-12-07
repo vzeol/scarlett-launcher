@@ -20,18 +20,25 @@ namespace ScarlettLauncher;
 
 public static class Program
 {
+    public static bool Capturing;
     [STAThread]
     public static void Main(string[] args)
     {
+        // Toute erreur non prevue est ecrite dans crash.log a cote de l'exe.
+        AppDomain.CurrentDomain.UnhandledException += (s, e) =>
+        {
+            try { File.AppendAllText(Path.Combine(Config.Dir, "crash.log"), $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}  v{SelfUpdate.VersionText}\r\n{e.ExceptionObject}\r\n\r\n"); } catch { }
+        };
         // Mode verification : --capture <dossier> enregistre chaque page en PNG puis quitte.
         if (args.Length == 2 && args[0] == "--capture")
         {
+            Capturing = true;
             var a = new Application();
             var w = new MainWin { ShowActivated = false, Left = -4000 };
             w.ContentRendered += async (s, e) =>
             {
                 await Task.Delay(2500);
-                foreach (var page in new[] { "Home", "Upd", "Set" })
+                foreach (var page in new[] { "Home", "Upd", "Journal", "Setup", "Set" })
                 {
                     w.ShowPage(page);
                     await Task.Delay(300);
@@ -70,7 +77,7 @@ public static class Program
     }
 }
 
-public class MainWin : Window
+public partial class MainWin : Window
 {
     const string Xaml = @"
 <Border xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'
@@ -140,6 +147,7 @@ public class MainWin : Window
       </StackPanel>
       <StackPanel Orientation='Horizontal' HorizontalAlignment='Right'>
         <Button x:Name='MinBtn' Style='{StaticResource Link}' Width='44' FontSize='15' Content='–'/>
+        <Button x:Name='MaxBtn' Style='{StaticResource Link}' Width='44' FontSize='13' Content='☐'/>
         <Button x:Name='CloseBtn' Style='{StaticResource Link}' Width='44' FontSize='15' Content='✕'/>
       </StackPanel>
     </Grid>
@@ -164,7 +172,7 @@ public class MainWin : Window
         <TextBlock x:Name='Status' Foreground='#9A93A8' FontSize='13' HorizontalAlignment='Center' TextAlignment='Center' Margin='0,14,0,0' MaxWidth='440'/>
       </StackPanel>
       <Grid Grid.Row='1'>
-        <Button x:Name='LogsBtn' Style='{StaticResource Link}' HorizontalAlignment='Left' Content='Ouvrir les logs'/>
+        <Button x:Name='LogsBtn' Style='{StaticResource Link}' HorizontalAlignment='Left' Content='Journal et rapport de bug'/>
         <Button x:Name='SelfBtn' Style='{StaticResource Link}' HorizontalAlignment='Center' FontSize='12'/>
         <Button x:Name='SetBtn' Style='{StaticResource Link}' HorizontalAlignment='Right' Content='Réglages ⚙'/>
       </Grid>
@@ -191,9 +199,33 @@ public class MainWin : Window
 
     <!-- Reglages -->
     <ScrollViewer x:Name='Set' Grid.Row='1' Visibility='Collapsed' VerticalScrollBarVisibility='Auto' Padding='28,14,22,20'>
-      <StackPanel x:Name='SetPanel'>
+      <StackPanel x:Name='SetPanel' MaxWidth='820'>
         <Button x:Name='SetBack' Style='{StaticResource Link}' HorizontalAlignment='Left' Content='← Retour' Margin='0,0,0,6'/>
       </StackPanel>
+    </ScrollViewer>
+
+    <!-- Journal -->
+    <Grid x:Name='Journal' Grid.Row='1' Margin='28,14,28,20' Visibility='Collapsed'>
+      <Grid.RowDefinitions><RowDefinition Height='Auto'/><RowDefinition Height='*'/><RowDefinition Height='Auto'/></Grid.RowDefinitions>
+      <StackPanel>
+        <Button x:Name='JrnBack' Style='{StaticResource Link}' HorizontalAlignment='Left' Content='← Retour' Margin='0,0,0,14'/>
+        <TextBlock Text='Journal du jeu' FontSize='20' FontWeight='SemiBold'/>
+        <TextBlock x:Name='JrnSub' Foreground='#9A93A8' FontSize='12' Margin='0,4,0,10'/>
+      </StackPanel>
+      <Border Grid.Row='1' Background='#0E0B13' CornerRadius='10' Padding='12,8'>
+        <ScrollViewer x:Name='JrnScroll' VerticalScrollBarVisibility='Auto'>
+          <TextBlock x:Name='JrnText' FontFamily='Consolas' FontSize='11.5' Foreground='#B9B2C6' TextWrapping='Wrap'/>
+        </ScrollViewer>
+      </Border>
+      <StackPanel Grid.Row='2' Margin='0,12,0,0'>
+        <WrapPanel x:Name='JrnButtons'/>
+        <TextBlock x:Name='JrnStatus' Foreground='#9A93A8' FontSize='12.5' Margin='0,6,0,0'/>
+      </StackPanel>
+    </Grid>
+
+    <!-- Assistant de premier lancement -->
+    <ScrollViewer x:Name='Setup' Grid.Row='1' Visibility='Collapsed' VerticalScrollBarVisibility='Auto' Padding='28,20,22,20'>
+      <StackPanel x:Name='SetupPanel' MaxWidth='640'/>
     </ScrollViewer>
   </Grid>
 </Border>";
@@ -278,8 +310,8 @@ public class MainWin : Window
     public MainWin()
     {
         Title = "Scarlett Launcher";
-        Width = 560; Height = 720;
-        WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.CanMinimize;
+        Width = 760; Height = 880;
+        WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.CanResize;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Background = Brushes.Transparent;
         FontFamily = new FontFamily("Segoe UI");
@@ -294,13 +326,12 @@ public class MainWin : Window
         }
         catch { }
 
-        F<Grid>("TitleBar").MouseLeftButtonDown += (s, e) => DragMove();
         F<Button>("MinBtn").Click += (s, e) => WindowState = WindowState.Minimized;
         F<Button>("CloseBtn").Click += (s, e) => Close();
         F<Button>("SetBtn").Click += (s, e) => Show("Set");
         F<Button>("SetBack").Click += (s, e) => { Show("Home"); RefreshHome(); };
         F<Button>("UpdBack").Click += (s, e) => Show("Home");
-        F<Button>("LogsBtn").Click += (s, e) => { if (cur != null) { Directory.CreateDirectory(cur.LogsDir); Process.Start("explorer.exe", $"\"{cur.LogsDir}\""); } };
+        F<Button>("LogsBtn").Click += (s, e) => { Show("Journal"); RefreshJournal(true); };
         F<Button>("PlayBtn").Click += async (s, e) => await OnPlay();
         F<Button>("UpdPill").Click += (s, e) => OnUpdPill();
         F<Button>("UpdInstall").Click += async (s, e) => await OnInstall();
@@ -317,15 +348,17 @@ public class MainWin : Window
             }
         if (cur != null) Ops.ReadGraphicsInto(cur, cfg);
         cfg.Save();
+        InitWindow();
 
         BuildSettings();
+        BuildExtras();
         RefreshSelf();
         RefreshAll();
         var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         timer.Tick += (s, e) => Tick();
         timer.Start();
         F<Button>("SelfBtn").Click += async (s, e) => await OnSelfUpdate();
-        Loaded += async (s, e) => { await CheckSelf(); await CheckUpdates(); };
+        Loaded += async (s, e) => { if (NeedsSetup) { Show("Setup"); RefreshSetup(); } await CheckSelf(); await MaybeAutoUpdate(); await CheckUpdates(); };
     }
 
     void LoadInstalls()
@@ -342,7 +375,13 @@ public class MainWin : Window
         launcherPanel.Visibility = id == "launcher" ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    public void ShowPage(string page) { if (page == "Upd") FillUpdatePage(); Show(page); }
+    public void ShowPage(string page)
+    {
+        if (page == "Upd") FillUpdatePage();
+        if (page == "Journal") RefreshJournal(true);
+        if (page == "Setup") RefreshSetup();
+        Show(page);
+    }
 
     public void SizeToContentForCapture()
     {
@@ -365,7 +404,7 @@ public class MainWin : Window
 
     void Show(string page)
     {
-        foreach (var p in new[] { "Home", "Upd", "Set" }) F<FrameworkElement>(p).Visibility = p == page ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var p in new[] { "Home", "Upd", "Set", "Journal", "Setup" }) F<FrameworkElement>(p).Visibility = p == page ? Visibility.Visible : Visibility.Collapsed;
     }
 
     // ---------------- Accueil
@@ -400,24 +439,22 @@ public class MainWin : Window
         if (err != null) { play.Content = "Choisir le jeu"; st.Text = err; st.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x6B)); return; }
         play.Content = "▶  Jouer";
         var warn = Vendor != "" && cur.Flavor != Vendor && Vendor != "intel" ? $"  ·  attention : version faite pour {(cur.Flavor == "amd" ? "AMD" : "NVIDIA")}" : "";
-        st.Text = "Prêt  ·  jeu trouvé" + warn;
+        st.Text = "Prêt  ·  jeu trouvé" + PlaytimeText() + warn;
     }
 
     void Tick()
     {
         bool r = Running;
         if (r || r != wasRunning) RefreshPlay();
-        if (r != wasRunning) { wasRunning = r; RefreshSettings(); RebuildGame(); }
+        if (r != wasRunning) { OnRunningChanged(r); wasRunning = r; RefreshSettings(); RebuildGame(); }
+        if (F<FrameworkElement>("Journal").Visibility == Visibility.Visible && r) RefreshJournal(false);
     }
 
     async Task OnPlay()
     {
         if (Running)
         {
-            F<Button>("PlayBtn").IsEnabled = false;
-            F<TextBlock>("Status").Text = "Fermeture du jeu…";
-            await Ops.CloseGame();
-            RefreshPlay();
+            await CloseGameNicely();
             return;
         }
         if (cur == null) { Show("Upd"); await CheckUpdates(); return; }
@@ -430,6 +467,7 @@ public class MainWin : Window
         }
         try
         {
+            AutoBackup();
             Ops.WriteGameDir(cur, cfg.GameExe);
             Ops.WriteEnvBlock(cur, cfg);
             Ops.ApplyGraphics(cur, cfg, Vendor);
@@ -690,11 +728,6 @@ public class MainWin : Window
         panel.Children.Add(sg);
         Muted("Mises à jour du launcher depuis github.com/" + SelfUpdate.Repo + ".", panel, 2);
 
-        Section("SAUVEGARDES");
-        var saves = new Button { Content = "Mettre mes saves de côté (repartir de zéro)", Style = (Style)root.FindResource("Btn"), HorizontalAlignment = HorizontalAlignment.Left };
-        saves.Click += (s, e) => SavesAside();
-        panel.Children.Add(saves);
-        Muted("Les saves sont déplacées dans le dossier de la version, rien n'est supprimé.", panel, 6);
     }
 
     void Custom()
@@ -788,7 +821,8 @@ public class MainWin : Window
         if (Vendor != "nvidia") opts.RemoveAll(o => o.Key == "reflex" || o.Key == "nvapi_cvv");
 
         Target = f10Panel;
-        foreach (var grp in new[] { "IMAGE", "FLUIDITÉ", "RENDU", "AFFICHAGE", "AUTRES" })
+        opts.AddRange(ControlOptions());
+        foreach (var grp in new[] { "IMAGE", "FLUIDITÉ", "RENDU", "AFFICHAGE", "CONTRÔLES", "AUTRES" })
         {
             var inGroup = opts.Where(o => (Fr.TryGetValue(o.Key, out var f) ? f.group : "AUTRES") == grp).ToList();
             if (inGroup.Count == 0) continue;
@@ -801,7 +835,7 @@ public class MainWin : Window
     {
         var (label, help) = Fr.TryGetValue(o.Key, out var f) ? (f.label, f.help) : (o.Label, o.Help);
         if (o.NextStart) help = (help == null ? "" : help.TrimEnd('.') + ". ") + (help != null && help.Contains("prochain") ? "" : "Au prochain démarrage.");
-        Func<string, string> show = v => o.Key == "perf_overlay" ? (v == "0" ? "Non" : v == "mini" ? "Petit" : "Moyen") : FrValue(v);
+        Func<string, string> show = v => ShowValue(o.Key, v);
 
         var g = new Grid { Margin = new Thickness(0, 2, 0, 10) };
         var sp = new StackPanel();
@@ -853,7 +887,7 @@ public class MainWin : Window
         try
         {
             if (Path.GetFileName(o.File) == "settings.ini") Ops.WritePicture(o.File, new Dictionary<string, string> { [o.Key] = v });
-            else Ops.WriteFlat(o.File, o.Key, v);
+            else { EnsureControlsFile(o.File); Ops.WriteFlat(o.File, o.Key, v); }
             o.Value = v;
             if (o.Key == "upscaler_mode" || o.Key == "texture_detail")
             {
@@ -870,6 +904,7 @@ public class MainWin : Window
 
     void RefreshSettings()
     {
+        RefreshExtras();
         bool run = Running;
         gpuLine.Text = $"Détectée : {gpu.Name}" + (gpu.VramGb > 0 ? $"  ·  {Math.Round(gpu.VramGb)} Go" : "") + $"  ·  versions {(Vendor == "amd" ? "AMD" : Vendor == "nvidia" ? "NVIDIA" : "non prises en charge")}";
         SetPills("gpu", cfg.Gpu);
