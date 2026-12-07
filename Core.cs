@@ -25,7 +25,7 @@ namespace ScarlettLauncher;
 public static class SelfUpdate
 {
     // A changer a chaque release (tag GitHub "v" + cette valeur).
-    public const string VersionText = "1.1.3";
+    public const string VersionText = "1.1.4";
     public const string Repo = "vzeol/scarlett-launcher";
 
     public static Version Current => typeof(SelfUpdate).Assembly.GetName().Version;
@@ -504,10 +504,16 @@ public static class Ops
         if (string.IsNullOrEmpty(exe) || !File.Exists(exe)) return "Jeu introuvable : sélectionne game_scarlett_master.exe.";
         if (!Path.GetFileName(exe).Equals("game_scarlett_master.exe", StringComparison.OrdinalIgnoreCase)) return "Ce n'est pas le bon fichier : il faut game_scarlett_master.exe.";
         var dir = Path.GetDirectoryName(exe);
-        if (!File.Exists(Path.Combine(dir, "MicrosoftGame.Config")) || !Directory.EnumerateFiles(dir, "*.rpf").Any())
-            return "Ce .exe n'est pas dans le dossier du jeu : les fichiers .rpf et MicrosoftGame.Config doivent être à côté de lui.";
+        // Quelques reperes seulement (pas une verification complete) : l'exe et les fichiers du jeu sont bien ensemble.
+        var missing = GameMarkers.Where(m => !File.Exists(Path.Combine(dir, m))).ToList();
+        if (missing.Count == GameMarkers.Length)
+            return "Ce .exe n'est pas dans le dossier du jeu : les fichiers du jeu (MicrosoftGame.Config, fichiers .rpf) doivent être à côté de lui.";
+        if (missing.Count > 0)
+            return "Le dossier du jeu est incomplet, il manque : " + string.Join(", ", missing) + ". Vérifie que le jeu a été copié en entier.";
         return null;
     }
+
+    static readonly string[] GameMarkers = { "MicrosoftGame.Config", "common.rpf", "data.rpf", "levels.rpf" };
 
     public const string GameLayoutHelp =
         "Le .exe à choisir est celui qui se trouve DANS le dossier du jeu, au même niveau que MicrosoftGame.Config et les fichiers .rpf. " +
