@@ -245,6 +245,27 @@ public partial class MainWin : Window
     Ops.LogState log = new();
     readonly Dictionary<string, List<RadioButton>> groups = new();
     readonly Dictionary<string, CheckBox> switches = new();
+    readonly Dictionary<string, TextBlock> helps = new();
+    CpuInfo cpu;
+    TextBlock cpuLine;
+
+    // Textes d'aide de la section Performance, selon le processeur et la carte detectes.
+    void RefreshPerfHelp()
+    {
+        if (cpuLine == null || cpu == null) return;
+        cpuLine.Text = $"Ton processeur : {cpu.Name}  ·  {cpu.Cores} cœurs, {cpu.Threads} threads";
+        var orange = new SolidColorBrush(Color.FromRgb(0xFF, 0xB4, 0x54));
+        var muted = new SolidColorBrush(Color.FromRgb(0x9A, 0x93, 0xA8));
+
+        var hc = helps["cores"];
+        if (cpu.CoresTitleOk) { hc.Text = $"Conseillé avec tes {cpu.Cores} cœurs : chaque cœur de la console a le sien, plus d'images par seconde."; hc.Foreground = muted; }
+        else { hc.Text = $"Déconseillé : il faut au moins 8 cœurs, ton processeur en a {cpu.Cores}. larp répartit mieux le jeu tout seul."; hc.Foreground = cfg.CoresTitle ? orange : muted; }
+
+        var hf = helps["fast"];
+        if (Vendor == "amd") { hf.Text = $"Déconseillé sur carte AMD : larp se limite exprès à 8 threads car le compilateur du pilote AMD peut planter avec plus. Si tu l'actives quand même : {cpu.FastThreads} threads."; hf.Foreground = cfg.FastCompile ? orange : muted; }
+        else if (!CpuInfo.FastCompileOk(Vendor, cpu)) { hf.Text = $"Peu utile avec {cpu.Threads} threads : le gain est faible et le jeu peut ramer pendant la compilation."; hf.Foreground = muted; }
+        else { hf.Text = $"Conseillé : compile les shaders avec {cpu.FastThreads} threads au lieu de 8, moins d'attente au premier lancement."; hf.Foreground = muted; }
+    }
     TextBlock gameLine, gameCheck, rootLine, presetDesc, gpuLine, gameNote;
     StackPanel launcherPanel, gamePanel, f10Panel;
     TextBlock selfLine;
@@ -343,7 +364,11 @@ public partial class MainWin : Window
 
         cfg = Config.Load();
         gpu = GpuInfo.Detect();
+        cpu = CpuInfo.Detect();
         LoadInstalls();
+        // Premier lancement : options de performance selon le processeur et la carte de la personne,
+        // sauf si une installation existante a deja ses reglages (repris juste apres).
+        if (cfg.IsNew) cpu.ApplyRecommended(cfg, Vendor);
         if (cur != null && !cfg.Imported) { Ops.ImportFrom(cur, cfg); cfg.Imported = true; }
         if (Ops.CheckGame(cfg.GameExe) != null)
             foreach (var i in installs.Prepend(cur).Where(i => i != null))
@@ -655,7 +680,7 @@ public partial class MainWin : Window
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var sp = new StackPanel { Margin = new Thickness(0, 0, 12, 0) };
         sp.Children.Add(new TextBlock { Text = label, FontSize = 14 });
-        if (help != null) Muted(help, sp, 2);
+        if (help != null) { var h = Muted(help, sp, 2); h.TextWrapping = TextWrapping.Wrap; helps[key] = h; }
         g.Children.Add(sp);
         var cb = new CheckBox { Style = (Style)root.FindResource("Switch") };
         Grid.SetColumn(cb, 1);
@@ -744,9 +769,13 @@ public partial class MainWin : Window
         Row("rumble", "Vibrations dans les gâchettes", "DualSense : les vibrations du jeu passent aussi dans L2 / R2", v => { cfg.TriggerRumble = v; cfg.Save(); });
 
         Section("PERFORMANCE");
-        Row("cores", "Un cœur par processeur console", "Plus d'images par seconde sur les processeurs à beaucoup de cœurs", v => { cfg.CoresTitle = v; cfg.Save(); });
-        Row("fast", "Compilation rapide des shaders", $"Utilise {Math.Max(8, Environment.ProcessorCount * 3 / 4)} threads au lieu de 8", v => { cfg.FastCompile = v; cfg.Save(); });
-        Row("wait", "Moins d'à-coups pendant la compilation", "Le jeu attend un peu un shader au lieu de sauter l'image", v => { cfg.PipelineWait = v; cfg.Save(); });
+        cpuLine = Muted("", panel, 2);
+        Row("cores", "Un cœur par processeur console", "", v => { cfg.CoresTitle = v; cfg.Save(); RefreshPerfHelp(); });
+        Row("fast", "Compilation rapide des shaders", "", v => { cfg.FastCompile = v; cfg.Save(); RefreshPerfHelp(); });
+        Row("wait", "Moins d'à-coups pendant la compilation", "Le jeu attend un peu un shader au lieu de sauter l'image. Conseillé sur tous les PC", v => { cfg.PipelineWait = v; cfg.Save(); });
+        var pw = new WrapPanel { Margin = new Thickness(0, 2, 0, 0) };
+        Target.Children.Add(pw);
+        SmallBtn("Régler selon mon processeur", () => { cpu.ApplyRecommended(cfg, Vendor); cfg.Save(); RefreshSettings(); }, pw);
 
         Section("LAUNCHER");
         var sg = new Grid { Margin = new Thickness(0, 0, 0, 4) };
@@ -982,6 +1011,7 @@ public partial class MainWin : Window
         switches["cores"].IsChecked = cfg.CoresTitle;
         switches["fast"].IsChecked = cfg.FastCompile;
         switches["wait"].IsChecked = cfg.PipelineWait;
+        RefreshPerfHelp();
         syncing = false;
     }
 

@@ -25,7 +25,7 @@ namespace ScarlettLauncher;
 public static class SelfUpdate
 {
     // A changer a chaque release (tag GitHub "v" + cette valeur).
-    public const string VersionText = "1.2.2";
+    public const string VersionText = "1.3.0";
     public const string Repo = "vzeol/scarlett-launcher";
 
     public static Version Current => typeof(SelfUpdate).Assembly.GetName().Version;
@@ -114,6 +114,7 @@ public class Config
     public bool AutoBackup { get; set; } = true;
     public Dictionary<string, double> Playtime { get; set; } = new();
     public bool TestVersions { get; set; }
+    [ScriptIgnore] public bool IsNew; // aucun launcher.json : premier lancement de cette copie
 
     [ScriptIgnore] public static string Dir => AppDomain.CurrentDomain.BaseDirectory;
     [ScriptIgnore] static string FilePath => Path.Combine(Dir, "launcher.json");
@@ -122,7 +123,7 @@ public class Config
     {
         Config c = null;
         try { if (File.Exists(FilePath)) c = new JavaScriptSerializer().Deserialize<Config>(File.ReadAllText(FilePath)); } catch { }
-        c ??= new Config();
+        if (c == null) { c = new Config(); c.IsNew = true; }
         // Premier lancement : on garde le dossier au-dessus s'il contient deja des versions de larp,
         // sinon un sous-dossier larp\ a cote du launcher (evite de remplir le Bureau ou Telechargements).
         if (string.IsNullOrEmpty(c.VersionsRoot)) c.VersionsRoot = Install.Scan(Abs("..")).Any() ? ".." : "larp";
@@ -143,6 +144,46 @@ public class Config
         if (!string.Equals(Path.GetPathRoot(p), Path.GetPathRoot(Dir), StringComparison.OrdinalIgnoreCase)) return p;
         var rel = Uri.UnescapeDataString(new Uri(Dir).MakeRelativeUri(new Uri(p.TrimEnd('\\') + "\\")).ToString()).Replace('/', '\\').TrimEnd('\\');
         return rel == "" ? "." : rel;
+    }
+}
+
+// Processeur : nom, vrais coeurs et threads, pour regler les options de performance selon le PC.
+public class CpuInfo
+{
+    public string Name = "Processeur inconnu";
+    public int Cores, Threads;
+
+    public static CpuInfo Detect()
+    {
+        var c = new CpuInfo { Threads = Environment.ProcessorCount };
+        try
+        {
+            using var k = Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\CentralProcessor\0");
+            var n = (k?.GetValue("ProcessorNameString") as string ?? "").Trim();
+            if (n != "") c.Name = Regex.Replace(n, @"\s+", " ");
+        }
+        catch { }
+        try
+        {
+            using var s = new System.Management.ManagementObjectSearcher("select NumberOfCores from Win32_Processor");
+            foreach (var o in s.Get()) c.Cores += Convert.ToInt32(o["NumberOfCores"]);
+        }
+        catch { }
+        if (c.Cores <= 0) c.Cores = Math.Max(1, c.Threads / 2); // estimation si la requete echoue
+        return c;
+    }
+
+    public int FastThreads => Math.Max(8, Threads * 3 / 4);
+    // Le jeu tourne sur 8 coeurs console : il en faut au moins autant pour en donner un a chacun.
+    public bool CoresTitleOk => Cores >= 8;
+    // larp plafonne volontairement a 8 threads sur AMD (plantages du compilateur du pilote, larp #208).
+    public static bool FastCompileOk(string vendor, CpuInfo cpu) => vendor != "amd" && cpu.Threads >= 12;
+
+    public void ApplyRecommended(Config cfg, string vendor)
+    {
+        cfg.CoresTitle = CoresTitleOk;
+        cfg.FastCompile = FastCompileOk(vendor, this);
+        cfg.PipelineWait = true;
     }
 }
 
