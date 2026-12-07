@@ -405,6 +405,16 @@ public partial class MainWin : Window
         SetPills("tab", id);
         gamePanel.Visibility = id == "game" ? Visibility.Visible : Visibility.Collapsed;
         launcherPanel.Visibility = id == "launcher" ? Visibility.Visible : Visibility.Collapsed;
+        SetTabDesc(id);
+    }
+
+    TextBlock tabDesc;
+    void SetTabDesc(string id)
+    {
+        if (tabDesc == null) return;
+        tabDesc.Text = id == "game"
+            ? "Ce que tu vois et comment tu joues : qualité de l'image, fluidité, affichage, manette et clavier. Les mêmes réglages que le menu F10 en jeu."
+            : "Ce qui fait marcher le jeu sur ton PC : carte graphique, emplacement du jeu, versions de larp, manette, performance, sauvegardes et mises à jour.";
     }
 
     public void ShowPage(string page)
@@ -713,12 +723,18 @@ public partial class MainWin : Window
         launcherPanel = new StackPanel();
         gamePanel = new StackPanel { Visibility = Visibility.Collapsed };
         Target = setPanel;
-        Pills("tab", new[] { ("game", "Réglages du jeu (F10)"), ("launcher", "Launcher") }, id =>
+        setPanel.Children.Add(new TextBlock { Text = "Réglages", FontSize = 24, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 10) });
+        Pills("tab", new[] { ("game", "🎮  Graphismes et contrôles"), ("launcher", "🛠  Installation et outils") }, id =>
         {
             gamePanel.Visibility = id == "game" ? Visibility.Visible : Visibility.Collapsed;
             launcherPanel.Visibility = id == "launcher" ? Visibility.Visible : Visibility.Collapsed;
+            SetTabDesc(id);
             if (id == "game") RebuildGame();
         });
+        tabDesc = Muted("", setPanel, 2);
+        tabDesc.TextWrapping = TextWrapping.Wrap;
+        tabDesc.Margin = new Thickness(0, 2, 0, 10);
+        SetTabDesc("game");
         setPanel.Children.Add(gamePanel);
         setPanel.Children.Add(launcherPanel);
         SetPills("tab", "game");
