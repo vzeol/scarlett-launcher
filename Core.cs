@@ -25,7 +25,7 @@ namespace ScarlettLauncher;
 public static class SelfUpdate
 {
     // A changer a chaque release (tag GitHub "v" + cette valeur).
-    public const string VersionText = "1.1.4";
+    public const string VersionText = "1.1.5";
     public const string Repo = "vzeol/scarlett-launcher";
 
     public static Version Current => typeof(SelfUpdate).Assembly.GetName().Version;
@@ -122,7 +122,9 @@ public class Config
         Config c = null;
         try { if (File.Exists(FilePath)) c = new JavaScriptSerializer().Deserialize<Config>(File.ReadAllText(FilePath)); } catch { }
         c ??= new Config();
-        if (string.IsNullOrEmpty(c.VersionsRoot)) c.VersionsRoot = "..";
+        // Premier lancement : on garde le dossier au-dessus s'il contient deja des versions de larp,
+        // sinon un sous-dossier larp\ a cote du launcher (evite de remplir le Bureau ou Telechargements).
+        if (string.IsNullOrEmpty(c.VersionsRoot)) c.VersionsRoot = Install.Scan(Abs("..")).Any() ? ".." : "larp";
         return c;
     }
 
