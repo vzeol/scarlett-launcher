@@ -45,7 +45,7 @@ public static class Program
                     if (page == "Set") w.SizeToContentForCapture();
                     await Task.Delay(300);
                     w.Capture(Path.Combine(args[1], page + ".png"));
-                    if (page == "Upd") w.CaptureVersionList(Path.Combine(args[1], "UpdVersions.png"));
+                    if (page == "Upd") { w.CaptureVersionList(Path.Combine(args[1], "UpdVersions.png")); w.CaptureAsk(Path.Combine(args[1], "Ask.png")); }
                 }
                 w.ShowTab("launcher");
                 await Task.Delay(300);
@@ -300,15 +300,12 @@ public partial class MainWin : Window
         selfAction.IsEnabled = !selfBusy;
     }
 
-    async Task OnSelfUpdate()
+    async Task OnSelfUpdate(bool confirmed = false)
     {
         if (selfBusy) return;
         if (!SelfUpdate.IsNewer(selfInfo)) { selfLine.Text = "Vérification…"; await CheckSelf(); if (!SelfUpdate.IsNewer(selfInfo)) return; }
-        var notes = Regex.Replace(selfInfo.Notes ?? "", @"\r", "").Trim();
-        if (notes.Length > 600) notes = notes.Substring(0, 600) + "…";
-        var ok = MessageBox.Show($"Mettre à jour le launcher en {selfInfo.Tag} ?\n\n{notes}\n\nIl se fermera et se rouvrira tout seul. Le jeu, s'il tourne, n'est pas touché.",
-            "Scarlett Launcher", MessageBoxButton.YesNo, MessageBoxImage.Question);
-        if (ok != MessageBoxResult.Yes) return;
+        if (!confirmed && Ask("Mettre à jour le launcher ?", $"Version {selfInfo.Tag}.\n\n{SelfNotes()}\n\nIl se fermera et se rouvrira tout seul. Le jeu, s'il tourne, n'est pas touché.",
+                "Mettre à jour", "Annuler") != 0) return;
         selfBusy = true; RefreshSelf();
         try
         {
@@ -390,7 +387,7 @@ public partial class MainWin : Window
         timer.Tick += (s, e) => Tick();
         timer.Start();
         F<Button>("SelfBtn").Click += async (s, e) => await OnSelfUpdate();
-        Loaded += async (s, e) => { if (NeedsSetup) { Show("Setup"); RefreshSetup(); } await CheckSelf(); await MaybeAutoUpdate(); await CheckUpdates(); };
+        Loaded += async (s, e) => { if (NeedsSetup) { Show("Setup"); RefreshSetup(); } await CheckSelf(); await MaybeAutoUpdate(); await CheckUpdates(); await StartupNotices(); };
     }
 
     void LoadInstalls()

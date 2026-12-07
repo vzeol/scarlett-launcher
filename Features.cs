@@ -556,6 +556,96 @@ public partial class MainWin
         catch (Exception ex) { selfBusy = false; selfError = "échec : " + ex.Message; RefreshSelf(); }
     }
 
+    // ---------------- Petite fenetre de question aux couleurs du launcher (le premier bouton est le principal).
+    // Renvoie l'index du bouton choisi, ou -1 si on ferme (Echap).
+    public int Ask(string title, string text, params string[] buttons)
+    {
+        int result = -1;
+        var w = MakeAsk(title, text, buttons, n => result = n);
+        w.ShowDialog();
+        return result;
+    }
+
+    // Verification : rend la fenetre de question en PNG sans l'afficher a l'ecran.
+    public void CaptureAsk(string png)
+    {
+        var w = MakeAsk("Nouvelle version de larp", "larp v1.2.1 (version stable) est disponible pour ta carte AMD.\nTu utilises : larp v1.2.0.\n\nElle s'installe à côté : ta version actuelle, tes réglages et tes saves sont gardés, tu peux revenir en arrière.",
+            new[] { "Voir la nouvelle version", "Plus tard", "Ignorer cette version" }, n => { });
+        w.Owner = null; w.WindowStartupLocation = WindowStartupLocation.Manual; w.Left = -4000; w.Top = 0; w.ShowActivated = false;
+        w.Show(); w.UpdateLayout();
+        var el = (FrameworkElement)w.Content;
+        var bmp = new System.Windows.Media.Imaging.RenderTargetBitmap((int)Math.Ceiling(el.ActualWidth), (int)Math.Ceiling(el.ActualHeight), 96, 96, PixelFormats.Pbgra32);
+        bmp.Render(el);
+        var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+        enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
+        using (var fs = File.Create(png)) enc.Save(fs);
+        w.Close();
+    }
+
+    Window MakeAsk(string title, string text, string[] buttons, Action<int> onPick)
+    {
+        var w = new Window
+        {
+            Owner = IsVisible ? this : null,
+            WindowStartupLocation = IsVisible ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen,
+            WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent,
+            SizeToContent = SizeToContent.WidthAndHeight, ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false,
+            FontFamily = FontFamily, Title = "Scarlett Launcher",
+        };
+        var sp = new StackPanel();
+        sp.Children.Add(new TextBlock { Text = title, FontSize = 18, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap });
+        sp.Children.Add(new TextBlock { Text = text, FontSize = 13, Foreground = new SolidColorBrush(Color.FromRgb(0xC9, 0xC2, 0xD6)), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 20), LineHeight = 19 });
+        var bw = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
+        for (int i = 0; i < buttons.Length; i++)
+        {
+            int n = i;
+            var b = new Button { Content = buttons[i], Style = (Style)root.FindResource("Btn"), Margin = new Thickness(8, 0, 0, 0), Padding = new Thickness(16, 8, 16, 8) };
+            if (i == 0) { b.Background = new SolidColorBrush(Color.FromRgb(0xFF, 0x4F, 0x8B)); b.Foreground = Brushes.White; }
+            b.Click += (s, e) => { onPick(n); w.Close(); };
+            bw.Children.Add(b);
+        }
+        // Le bouton principal en dernier, a droite, comme dans Windows.
+        var first = bw.Children[0]; bw.Children.RemoveAt(0); bw.Children.Add(first);
+        sp.Children.Add(bw);
+        w.Content = new Border
+        {
+            Width = 480, Padding = new Thickness(24, 20, 24, 20), CornerRadius = new CornerRadius(14),
+            Background = new SolidColorBrush(Color.FromRgb(0x1D, 0x19, 0x26)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(0x3A, 0x33, 0x48)), BorderThickness = new Thickness(1),
+            Child = sp,
+        };
+        w.KeyDown += (s, e) => { if (e.Key == System.Windows.Input.Key.Escape) w.Close(); };
+        w.MouseLeftButtonDown += (s, e) => { try { w.DragMove(); } catch { } };
+        return w;
+    }
+
+    string SelfNotes()
+    {
+        var notes = Regex.Replace(selfInfo?.Notes ?? "", @"\r", "").Trim();
+        return notes.Length > 600 ? notes.Substring(0, 600) + "…" : notes;
+    }
+
+    // Une seule fois, au lancement : nouvelle version du launcher, puis de larp. Jamais de recherche en fond.
+    async Task StartupNotices()
+    {
+        if (Program.Capturing || Running || busy) return;
+        if (SelfUpdate.IsNewer(selfInfo) && !selfBusy && cfg.IgnoredSelf != selfInfo.Tag)
+        {
+            var r = Ask("Nouvelle version du launcher", $"Scarlett Launcher {selfInfo.Tag} est disponible (tu as la v{V(SelfUpdate.Current)}).\n\n{SelfNotes()}\n\nLa mise à jour prend quelques secondes : le launcher se ferme et se rouvre tout seul.",
+                "Mettre à jour", "Plus tard", "Ignorer cette version");
+            if (r == 0) { await OnSelfUpdate(true); return; }
+            if (r == 2) { cfg.IgnoredSelf = selfInfo.Tag; cfg.Save(); }
+        }
+        // larp : seulement si une version est deja installee (sinon l'assistant s'en occupe).
+        if (latest != null && cur != null && InstalledLatest == null && cfg.IgnoredLarp != latest.Tag && F<FrameworkElement>("Setup").Visibility != Visibility.Visible)
+        {
+            var r = Ask("Nouvelle version de larp", $"larp {latest.Tag} ({(latest.Stable ? "version stable" : "version de test")}) est disponible pour ta carte {(Vendor == "amd" ? "AMD" : "NVIDIA")}.\nTu utilises : {cur.Label}.\n\nElle s'installe à côté : ta version actuelle, tes réglages et tes saves sont gardés, tu peux revenir en arrière.",
+                "Voir la nouvelle version", "Plus tard", "Ignorer cette version");
+            if (r == 0) { cameFromSetup = false; shown = latest; FillUpdatePage(); Show("Upd"); }
+            if (r == 2) { cfg.IgnoredLarp = latest.Tag; cfg.Save(); RefreshUpdPill(); }
+        }
+    }
+
     // ---------------- Choix de la version de larp (liste deroulante : stables puis versions de test)
     Button verBtn;
     System.Windows.Controls.Primitives.Popup verPop;

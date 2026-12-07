@@ -25,7 +25,7 @@ namespace ScarlettLauncher;
 public static class SelfUpdate
 {
     // A changer a chaque release (tag GitHub "v" + cette valeur).
-    public const string VersionText = "1.3.1";
+    public const string VersionText = "1.4.0";
     public const string Repo = "vzeol/scarlett-launcher";
 
     public static Version Current => typeof(SelfUpdate).Assembly.GetName().Version;
@@ -114,6 +114,8 @@ public class Config
     public bool AutoBackup { get; set; } = true;
     public Dictionary<string, double> Playtime { get; set; } = new();
     public bool TestVersions { get; set; }
+    public string IgnoredSelf { get; set; } = "";   // "Ignorer cette version" sur la fenetre de lancement
+    public string IgnoredLarp { get; set; } = "";
     [ScriptIgnore] public bool IsNew; // aucun launcher.json : premier lancement de cette copie
 
     [ScriptIgnore] public static string Dir => AppDomain.CurrentDomain.BaseDirectory;
