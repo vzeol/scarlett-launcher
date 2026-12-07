@@ -11,6 +11,7 @@ using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shell;
 
@@ -406,10 +407,222 @@ public partial class MainWin
     static string ShowValue(string key, string v) => key switch
     {
         "perf_overlay" => v == "0" ? "Non" : v == "mini" ? "Petit" : "Moyen",
-        "invert_y" or "keyboard_driving" => v == "1" ? "Oui" : v == "0" ? "Non" : v,
+        "invert_y" or "keyboard_driving" or "wheel_invert" or "lmb_melee" => v == "1" ? "Oui" : v == "0" ? "Non" : v,
         "vehicle_auto_center" => v == "1" ? "Oui" : v == "0" ? "Non" : v == "auto" ? "Auto" : v,
         _ => FrValue(v),
     };
+
+    // ---------------- Onglet "Touches" (controls.ini, lu au demarrage du jeu)
+    StackPanel keysPanel;
+
+    // Actions qu'on peut changer, dans l'ordre affiche. Les noms de touches sont ceux que larp comprend.
+    static readonly (string group, string key, string label)[] KeyActions =
+    {
+        ("DÉPLACEMENTS", "move_up", "Avancer"), ("DÉPLACEMENTS", "move_down", "Reculer"),
+        ("DÉPLACEMENTS", "move_left", "Aller à gauche"), ("DÉPLACEMENTS", "move_right", "Aller à droite"),
+        ("DÉPLACEMENTS", "sprint", "Courir"), ("DÉPLACEMENTS", "jump", "Sauter"), ("DÉPLACEMENTS", "crouch", "S'accroupir"),
+        ("ACTIONS", "enter_vehicle", "Monter / descendre d'un véhicule"), ("ACTIONS", "interact", "Interagir"),
+        ("ACTIONS", "reload", "Recharger"), ("ACTIONS", "melee", "Corps à corps"), ("ACTIONS", "cover", "Se mettre à couvert"),
+        ("ACTIONS", "weapon_wheel", "Roue des armes"), ("ACTIONS", "aim_key", "Viser (en plus du clic droit)"),
+        ("ACTIONS", "shoot_key", "Tirer (en plus du clic gauche)"), ("ACTIONS", "look_behind", "Regarder derrière"),
+        ("ACTIONS", "focus", "Focus (les deux sticks enfoncés)"), ("ACTIONS", "view", "Changer de vue"),
+        ("MENUS", "map", "Carte"), ("MENUS", "menu", "Menu"), ("MENUS", "pause", "Pause"),
+        ("MENUS", "confirm", "Valider"), ("MENUS", "cancel", "Retour"),
+        ("MENUS", "dpad_up", "Croix directionnelle : haut"), ("MENUS", "dpad_down", "Croix directionnelle : bas"),
+        ("MENUS", "dpad_left", "Croix directionnelle : gauche"), ("MENUS", "dpad_right", "Croix directionnelle : droite"),
+        ("PLUS", "horn", "Klaxon (conduite au clavier)"), ("PLUS", "radio_wheel", "Radio (conduite au clavier)"),
+        ("PLUS", "headlights", "Phares (conduite au clavier)"), ("PLUS", "walk", "Marcher lentement (maintenir)"),
+    };
+
+    string KeysFile => Path.Combine(cur.Dir, "controls.ini");
+    bool keysMore;
+    Action<string> capturing;
+    Button captureBtn;
+
+    void RebuildKeys()
+    {
+        if (keysPanel == null || keysPanel.Visibility != Visibility.Visible) return;
+        EndCapture(null);
+        keysPanel.Children.Clear();
+        if (cur == null) return;
+        bool run = Running;
+        Target = keysPanel;
+        if (run) { var n = Muted("Le jeu est lancé : ferme-le pour changer les touches (ou utilise F10 → Controls en jeu).", keysPanel, 0); n.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0xB4, 0x54)); }
+        var body = new StackPanel { IsEnabled = !run };
+        keysPanel.Children.Add(body);
+        Target = body;
+
+        var file = KeysFile;
+        var example = Path.Combine(cur.Dir, "controls.example.ini");
+        string Get(string k) => File.Exists(file) ? Ops.ReadFlat(file, k) : Ops.ReadFlat(example, k);
+
+        Section("SOURIS ET CAMÉRA");
+        foreach (var o in ControlOptions()) GameRow(o);
+        foreach (var o in MoreControlOptions()) if (keysMore) GameRow(o);
+
+        // Touches en double : signalees en orange.
+        var used = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var a in KeyActions)
+            foreach (var k in (Get(a.key) ?? "").Split(',').Select(x => x.Trim()).Where(x => x != ""))
+                (used.TryGetValue(k, out var l) ? l : used[k] = new List<string>()).Add(a.label);
+
+        var profile = Get("profile");
+        foreach (var grp in new[] { "DÉPLACEMENTS", "ACTIONS", "MENUS", "PLUS" })
+        {
+            if (grp == "PLUS")
+            {
+                var wp = new WrapPanel { Margin = new Thickness(0, 14, 0, 0) };
+                body.Children.Add(wp);
+                SmallBtn(keysMore ? "▴  Moins d'options" : "▾  Plus d'options (conduite au clavier, marche lente, visée…)", () => { keysMore = !keysMore; RebuildKeys(); }, wp);
+                if (!keysMore) continue;
+            }
+            Section(grp == "PLUS" ? "PLUS D'OPTIONS" : grp);
+            if (grp == "DÉPLACEMENTS" && profile == "classic") Muted("Disposition « PC classique » choisie dans F10. Changer une touche la passe en disposition personnalisée.", body, 0);
+            foreach (var a in KeyActions.Where(x => x.group == grp))
+            {
+                var val = Get(a.key);
+                var dup = (val ?? "").Split(',').Select(x => x.Trim()).Where(x => x != "" && used.TryGetValue(x, out var l) && l.Count > 1)
+                    .SelectMany(x => used[x]).Where(l => l != a.label).Distinct().ToList();
+                KeyRow(a.key, a.label, val, dup.Count > 0 ? "Même touche que : " + string.Join(", ", dup) : null);
+            }
+        }
+
+        Section("REMETTRE À ZÉRO");
+        Muted("Remet toutes les touches comme à l'origine. La sensibilité et les réglages de caméra sont gardés.", body, 0);
+        var rw = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+        body.Children.Add(rw);
+        SmallBtn("Remettre les touches d'origine", ResetKeys, rw);
+    }
+
+    IEnumerable<Ops.GameOption> MoreControlOptions()
+    {
+        var file = KeysFile;
+        var example = Path.Combine(cur.Dir, "controls.example.ini");
+        string Val(string key, string def) => Ops.ReadFlat(file, key) ?? Ops.ReadFlat(example, key) ?? def;
+        Ops.GameOption Opt(string key, string def, params string[] values)
+        {
+            var o = new Ops.GameOption { Key = key, File = file, Value = Val(key, def), Values = values.ToList(), NextStart = true };
+            if (!o.Values.Contains(o.Value)) o.Values.Insert(0, o.Value);
+            return o;
+        }
+        yield return Opt("wheel_invert", "0", "0", "1");
+        yield return Opt("ads_sensitivity", "1.0", "0.25", "0.5", "0.75", "1.0", "1.25", "1.5", "2.0");
+        yield return Opt("lmb_melee", "0", "0", "1");
+    }
+
+    void KeyRow(string key, string label, string val, string warn)
+    {
+        var g = new Grid { Margin = new Thickness(0, 2, 0, 6) };
+        g.ColumnDefinitions.Add(new ColumnDefinition());
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        sp.Children.Add(new TextBlock { Text = label, FontSize = 14 });
+        if (warn != null) { var w = Muted(warn, sp, 2); w.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0xB4, 0x54)); }
+        g.Children.Add(sp);
+        var b = new Button { Content = KeyText(val), Style = (Style)root.FindResource("Btn"), MinWidth = 170, Padding = new Thickness(12, 6, 12, 6) };
+        b.Click += (s, e) => StartCapture(b, key, val);
+        Grid.SetColumn(b, 1);
+        g.Children.Add(b);
+        Target.Children.Add(g);
+    }
+
+    void StartCapture(Button b, string key, string old)
+    {
+        EndCapture(null);
+        captureBtn = b;
+        b.Content = "Appuie sur une touche…";
+        capturing = name =>
+        {
+            try
+            {
+                EnsureControlsFile(KeysFile);
+                Ops.WriteFlat(KeysFile, key, name);
+                Ops.WriteFlat(KeysFile, "profile", "custom");
+            }
+            catch (Exception ex) { Error(ex.Message); }
+        };
+    }
+
+    // name = null : annule.
+    void EndCapture(string name)
+    {
+        if (capturing == null) return;
+        var act = capturing; capturing = null; captureBtn = null;
+        if (name != null) act(name);
+        RebuildKeys();
+    }
+
+    void OnCaptureKey(object s, KeyEventArgs e)
+    {
+        if (capturing == null) return;
+        e.Handled = true;
+        var k = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (k == Key.Escape) { EndCapture(null); return; }
+        var n = LarpKeyName(k);
+        if (n == null) { if (captureBtn != null) captureBtn.Content = "Touche non prise en charge"; return; }
+        EndCapture(n);
+    }
+
+    void OnCaptureMouse(object s, MouseButtonEventArgs e)
+    {
+        if (capturing == null) return;
+        string n = e.ChangedButton switch
+        {
+            MouseButton.Middle => "MOUSE3", MouseButton.XButton1 => "MOUSE4", MouseButton.XButton2 => "MOUSE5", _ => null,
+        };
+        if (n == null) { EndCapture(null); return; } // un clic ailleurs annule
+        e.Handled = true;
+        EndCapture(n);
+    }
+
+    // Touches WPF -> noms compris par larp (table relevee dans larp.exe). null = pas prise en charge.
+    static string LarpKeyName(Key k)
+    {
+        if (k >= Key.A && k <= Key.Z) return k.ToString();
+        if (k >= Key.D0 && k <= Key.D9) return ((int)(k - Key.D0)).ToString();
+        if (k >= Key.NumPad0 && k <= Key.NumPad9) return "NUM" + (int)(k - Key.NumPad0);
+        if (k >= Key.F1 && k <= Key.F12 && k != Key.F10) return k.ToString(); // F10 ouvre le menu de larp
+        return k switch
+        {
+            Key.LeftShift or Key.RightShift => "SHIFT",
+            Key.LeftCtrl or Key.RightCtrl => "CTRL",
+            Key.LeftAlt or Key.RightAlt => "ALT",
+            Key.Space => "SPACE", Key.Enter => "ENTER", Key.Tab => "TAB", Key.Back => "BACKSPACE",
+            Key.CapsLock => "CAPSLOCK", Key.Up => "UP", Key.Down => "DOWN", Key.Left => "LEFT", Key.Right => "RIGHT",
+            Key.Home => "HOME", Key.PageUp => "PGUP", Key.PageDown => "PGDN",
+            Key.Add => "NUMADD", Key.Subtract => "NUMSUBTRACT",
+            _ => null,
+        };
+    }
+
+    static string KeyText(string v)
+    {
+        if (string.IsNullOrWhiteSpace(v)) return "Aucune";
+        return string.Join(" ou ", v.Split(',').Select(x => x.Trim()).Where(x => x != "").Select(x => x.ToUpperInvariant() switch
+        {
+            "SPACE" or "SPACEBAR" => "Espace", "SHIFT" => "Maj", "CTRL" => "Ctrl", "ALT" => "Alt", "ENTER" => "Entrée",
+            "BACKSPACE" => "Retour arrière", "ESC" => "Échap", "TAB" => "Tab", "CAPSLOCK" => "Verr. Maj",
+            "UP" => "↑", "DOWN" => "↓", "LEFT" => "←", "RIGHT" => "→", "PGUP" => "Page préc.", "PGDN" => "Page suiv.", "HOME" => "Début",
+            "MOUSE1" => "Clic gauche", "MOUSE2" => "Clic droit", "MOUSE3" => "Clic molette", "MOUSE4" => "Souris 4 (arrière)", "MOUSE5" => "Souris 5 (avant)",
+            "NUMADD" => "Pavé +", "NUMSUBTRACT" => "Pavé −",
+            var u when u.StartsWith("NUM") && u.Length == 4 => "Pavé " + u.Substring(3),
+            var u => u,
+        }));
+    }
+
+    void ResetKeys()
+    {
+        if (cur == null || Running) return;
+        var file = KeysFile;
+        var example = Path.Combine(cur.Dir, "controls.example.ini");
+        if (!File.Exists(example)) { Error("controls.example.ini introuvable dans cette version de larp."); return; }
+        if (Ask("Remettre les touches d'origine ?", "Toutes les touches redeviennent celles d'origine. La sensibilité et les réglages de caméra sont gardés.", "Remettre", "Annuler") != 0) return;
+        var keep = new[] { "sensitivity", "invert_y", "wheel_invert", "vehicle_auto_center", "keyboard_driving", "ads_sensitivity", "lmb_melee", "walk_scale" }
+            .Select(k => (k, v: Ops.ReadFlat(file, k))).Where(x => x.v != null).ToList();
+        File.Copy(example, file, true);
+        foreach (var (k, v) in keep) Ops.WriteFlat(file, k, v);
+        RebuildKeys();
+    }
 
     // ---------------- Onglet launcher : saves, stockage, outils
     TextBlock savesInfo;
@@ -422,6 +635,11 @@ public partial class MainWin
         Fr["sensitivity"] = ("Sensibilité de la souris", "Au prochain démarrage.", "CONTRÔLES");
         Fr["invert_y"] = ("Inverser l'axe vertical de la souris", "Au prochain démarrage.", "CONTRÔLES");
         Fr["keyboard_driving"] = ("Conduite au clavier", "Les touches de déplacement accélèrent, freinent et dirigent. Au prochain démarrage.", "CONTRÔLES");
+        Fr["wheel_invert"] = ("Inverser la molette", "Au prochain démarrage.", "CONTRÔLES");
+        Fr["ads_sensitivity"] = ("Sensibilité en visée", "Multiplie la sensibilité quand tu vises (1.0 = pareil). Au prochain démarrage.", "CONTRÔLES");
+        Fr["lmb_melee"] = ("Clic gauche = coup de poing", "À mains nues, le clic gauche frappe aussi. Au prochain démarrage.", "CONTRÔLES");
+        PreviewKeyDown += OnCaptureKey;
+        PreviewMouseDown += OnCaptureMouse;
 
         BuildJournalButtons();
         var panel = launcherPanel;

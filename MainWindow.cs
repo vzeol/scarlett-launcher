@@ -52,6 +52,11 @@ public static class Program
                 w.SizeToContentForCapture();
                 await Task.Delay(300);
                 w.Capture(Path.Combine(args[1], "SetLauncher.png"));
+                w.ShowTab("keys");
+                await Task.Delay(300);
+                w.SizeToContentForCapture();
+                await Task.Delay(300);
+                w.Capture(Path.Combine(args[1], "SetKeys.png"));
                 a.Shutdown();
             };
             a.Run(w);
@@ -406,9 +411,13 @@ public partial class MainWin : Window
     public void ShowTab(string id)
     {
         SetPills("tab", id);
+        EndCapture(null);
         gamePanel.Visibility = id == "game" ? Visibility.Visible : Visibility.Collapsed;
+        keysPanel.Visibility = id == "keys" ? Visibility.Visible : Visibility.Collapsed;
         launcherPanel.Visibility = id == "launcher" ? Visibility.Visible : Visibility.Collapsed;
         SetTabDesc(id);
+        if (id == "game") RebuildGame();
+        if (id == "keys") RebuildKeys();
     }
 
     TextBlock tabDesc;
@@ -416,7 +425,9 @@ public partial class MainWin : Window
     {
         if (tabDesc == null) return;
         tabDesc.Text = id == "game"
-            ? "Ce que tu vois et comment tu joues : qualité de l'image, fluidité, affichage, manette et clavier. Les mêmes réglages que le menu F10 en jeu."
+            ? "Ce que tu vois : qualité de l'image, fluidité et affichage. Les mêmes réglages que le menu F10 en jeu."
+            : id == "keys"
+            ? "Les touches du clavier et de la souris, et la caméra à la souris. Les mêmes que F10 → Controls en jeu ; elles changent au prochain démarrage du jeu. Les boutons de la manette, eux, ne se changent pas."
             : "Ce qui fait marcher le jeu sur ton PC : carte graphique, emplacement du jeu, versions de larp, manette, performance, sauvegardes et mises à jour.";
     }
 
@@ -492,7 +503,7 @@ public partial class MainWin : Window
     {
         bool r = Running;
         if (r || r != wasRunning) RefreshPlay();
-        if (r != wasRunning) { OnRunningChanged(r); wasRunning = r; RefreshSettings(); RebuildGame(); }
+        if (r != wasRunning) { OnRunningChanged(r); wasRunning = r; RefreshSettings(); RebuildGame(); RebuildKeys(); }
         if (F<FrameworkElement>("Journal").Visibility == Visibility.Visible && r) RefreshJournal(false);
     }
 
@@ -810,18 +821,14 @@ public partial class MainWin : Window
         gamePanel = new StackPanel { Visibility = Visibility.Collapsed };
         Target = setPanel;
         setPanel.Children.Add(new TextBlock { Text = "Réglages", FontSize = 24, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 10) });
-        Pills("tab", new[] { ("game", "🎮  Graphismes et contrôles"), ("launcher", "🛠  Installation et outils") }, id =>
-        {
-            gamePanel.Visibility = id == "game" ? Visibility.Visible : Visibility.Collapsed;
-            launcherPanel.Visibility = id == "launcher" ? Visibility.Visible : Visibility.Collapsed;
-            SetTabDesc(id);
-            if (id == "game") RebuildGame();
-        });
+        keysPanel = new StackPanel { Visibility = Visibility.Collapsed };
+        Pills("tab", new[] { ("game", "🖥  Graphismes"), ("keys", "⌨  Touches"), ("launcher", "🛠  Installation et outils") }, id => ShowTab(id));
         tabDesc = Muted("", setPanel, 2);
         tabDesc.TextWrapping = TextWrapping.Wrap;
         tabDesc.Margin = new Thickness(0, 2, 0, 10);
         SetTabDesc("game");
         setPanel.Children.Add(gamePanel);
+        setPanel.Children.Add(keysPanel);
         setPanel.Children.Add(launcherPanel);
         SetPills("tab", "game");
         gamePanel.Visibility = Visibility.Visible;
@@ -1015,7 +1022,6 @@ public partial class MainWin : Window
         if (Vendor != "nvidia") opts.RemoveAll(o => o.Key == "reflex" || o.Key == "nvapi_cvv");
 
         Target = f10Panel;
-        opts.AddRange(ControlOptions());
         foreach (var grp in new[] { "IMAGE", "FLUIDITÉ", "RENDU", "AFFICHAGE", "CONTRÔLES", "AUTRES" })
         {
             var inGroup = opts.Where(o => (Fr.TryGetValue(o.Key, out var f) ? f.group : "AUTRES") == grp).ToList();
