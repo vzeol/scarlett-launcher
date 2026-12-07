@@ -621,7 +621,13 @@ public partial class MainWin
 
     string SelfNotes()
     {
-        var notes = Regex.Replace(selfInfo?.Notes ?? "", @"\r", "").Trim();
+        // Notes ecrites pour les utilisateurs : puces lisibles, sans la mise en forme GitHub.
+        var lines = Regex.Replace(selfInfo?.Notes ?? "", @"\r", "").Split('\n')
+            .Select(l => Regex.Replace(l.Trim(), @"\*\*|`|^#+\s*", ""))
+            .Where(l => l != "")
+            .Select(l => Regex.IsMatch(l, @"^[-*•]\s") ? "•  " + l.Substring(2).Trim() : l)
+            .Take(8).ToList();
+        var notes = lines.Count == 0 ? "Corrections et petites améliorations." : string.Join("\n", lines);
         return notes.Length > 600 ? notes.Substring(0, 600) + "…" : notes;
     }
 
@@ -631,7 +637,7 @@ public partial class MainWin
         if (Program.Capturing || Running || busy) return;
         if (SelfUpdate.IsNewer(selfInfo) && !selfBusy && cfg.IgnoredSelf != selfInfo.Tag)
         {
-            var r = Ask("Nouvelle version du launcher", $"Scarlett Launcher {selfInfo.Tag} est disponible (tu as la v{V(SelfUpdate.Current)}).\n\n{SelfNotes()}\n\nLa mise à jour prend quelques secondes : le launcher se ferme et se rouvre tout seul.",
+            var r = Ask("Nouvelle version du launcher", $"La version {selfInfo.Tag} est disponible (tu as la v{V(SelfUpdate.Current)}).\n\nCe qui change :\n{SelfNotes()}\n\nÇa prend quelques secondes : le launcher se ferme et se rouvre tout seul.",
                 "Mettre à jour", "Plus tard", "Ignorer cette version");
             if (r == 0) { await OnSelfUpdate(true); return; }
             if (r == 2) { cfg.IgnoredSelf = selfInfo.Tag; cfg.Save(); }
