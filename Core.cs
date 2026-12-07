@@ -25,7 +25,7 @@ namespace ScarlettLauncher;
 public static class SelfUpdate
 {
     // A changer a chaque release (tag GitHub "v" + cette valeur).
-    public const string VersionText = "1.4.0";
+    public const string VersionText = "1.4.1";
     public const string Repo = "vzeol/scarlett-launcher";
 
     public static Version Current => typeof(SelfUpdate).Assembly.GetName().Version;
@@ -273,6 +273,21 @@ public class Release
     public long ZipSize;
     public bool Prerelease;
     public DateTime Published;
+
+    // Numero comparable d'un tag : v1.2.3 -> 1.2.3.0 ; v1.2.3-amd.2 -> 1.2.3.2 (null si illisible).
+    public static Version Num(string tag)
+    {
+        var m = Regex.Match(tag ?? "", @"(\d+)\.(\d+)\.(\d+)(?:-[a-z]+(?:\.(\d+))?)?", RegexOptions.IgnoreCase);
+        if (!m.Success) return null;
+        return new Version(int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value), int.Parse(m.Groups[3].Value), m.Groups[4].Success ? int.Parse(m.Groups[4].Value) : 0);
+    }
+
+    // Vraiment plus recente que la version installee ? (une stable plus ancienne qu'une version de test n'est pas "nouvelle")
+    public bool NewerThan(string installedTag)
+    {
+        var a = Num(Tag); var b = Num(installedTag);
+        return a == null || b == null || a > b;
+    }
 
     // Stable = version officielle du depot ; Test = marquee "pre-release" par larp.
     public bool Stable => !Prerelease;

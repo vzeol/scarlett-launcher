@@ -560,6 +560,7 @@ public partial class MainWin : Window
         var inst = InstalledLatest;
         if (inst != null && cur != null && inst.Dir == cur.Dir) { b.Content = "✓ À jour"; b.Foreground = new SolidColorBrush(Color.FromRgb(0x6B, 0xE0, 0x9E)); }
         else if (inst != null) b.Content = $"{latest.Tag} installée à côté";
+        else if (cur != null && !latest.NewerThan(cur.Tag)) { b.Content = "✓ Version récente"; b.ToolTip = $"Tu utilises une version plus récente que la dernière stable ({latest.Tag}). Toutes les versions sont dans la liste."; b.Foreground = new SolidColorBrush(Color.FromRgb(0x6B, 0xE0, 0x9E)); }
         else { b.Content = $"↑ {latest.Tag} disponible"; b.Background = new SolidColorBrush(Color.FromRgb(0x4A, 0x32, 0x16)); b.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0xB4, 0x54)); }
     }
 

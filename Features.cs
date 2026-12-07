@@ -637,7 +637,7 @@ public partial class MainWin
             if (r == 2) { cfg.IgnoredSelf = selfInfo.Tag; cfg.Save(); }
         }
         // larp : seulement si une version est deja installee (sinon l'assistant s'en occupe).
-        if (latest != null && cur != null && InstalledLatest == null && cfg.IgnoredLarp != latest.Tag && F<FrameworkElement>("Setup").Visibility != Visibility.Visible)
+        if (latest != null && cur != null && InstalledLatest == null && latest.NewerThan(cur.Tag) && cfg.IgnoredLarp != latest.Tag && F<FrameworkElement>("Setup").Visibility != Visibility.Visible)
         {
             var r = Ask("Nouvelle version de larp", $"larp {latest.Tag} ({(latest.Stable ? "version stable" : "version de test")}) est disponible pour ta carte {(Vendor == "amd" ? "AMD" : "NVIDIA")}.\nTu utilises : {cur.Label}.\n\nElle s'installe à côté : ta version actuelle, tes réglages et tes saves sont gardés, tu peux revenir en arrière.",
                 "Voir la nouvelle version", "Plus tard", "Ignorer cette version");
