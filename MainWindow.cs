@@ -45,6 +45,7 @@ public static class Program
                     if (page == "Set") w.SizeToContentForCapture();
                     await Task.Delay(300);
                     w.Capture(Path.Combine(args[1], page + ".png"));
+                    if (page == "Upd") w.CaptureVersionList(Path.Combine(args[1], "UpdVersions.png"));
                 }
                 w.ShowTab("launcher");
                 await Task.Delay(300);
@@ -181,7 +182,7 @@ public partial class MainWin : Window
     <!-- Mise a jour -->
     <Grid x:Name='Upd' Grid.Row='1' Margin='28,14,28,20' Visibility='Collapsed'>
       <Grid.RowDefinitions><RowDefinition Height='Auto'/><RowDefinition Height='*'/><RowDefinition Height='Auto'/></Grid.RowDefinitions>
-      <StackPanel>
+      <StackPanel x:Name='UpdHead'>
         <Button x:Name='UpdBack' Style='{StaticResource Link}' HorizontalAlignment='Left' Content='← Retour' Margin='0,0,0,14'/>
         <TextBlock x:Name='UpdTitle' FontSize='20' FontWeight='SemiBold'/>
         <TextBlock x:Name='UpdSub' Foreground='#9A93A8' FontSize='12' Margin='0,4,0,12'/>
@@ -353,6 +354,7 @@ public partial class MainWin : Window
 
         BuildSettings();
         BuildExtras();
+        BuildVersionPicker();
         RefreshSelf();
         RefreshAll();
         var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
@@ -493,13 +495,22 @@ public partial class MainWin : Window
         latest = null; latestError = null;
         RefreshUpdPill("Recherche de mise à jour…");
         if (Vendor != "amd" && Vendor != "nvidia") { latestError = "Carte non prise en charge officiellement (ni AMD ni NVIDIA)."; RefreshUpdPill(); return; }
-        try { latest = await Release.Latest(Vendor); if (latest == null) latestError = "Aucune version trouvée sur le dépôt."; }
+        try
+        {
+            releases = await Release.All(Vendor);
+            latest = releases.FirstOrDefault(r => cfg.TestVersions || r.Stable) ?? releases.FirstOrDefault();
+            shown = latest;
+            if (latest == null) latestError = "Aucune version trouvée sur le dépôt.";
+        }
         catch { latestError = "Pas de connexion au dépôt GitHub."; }
         RefreshUpdPill();
         FillUpdatePage();
     }
 
-    Install InstalledLatest => latest == null ? null : installs.FirstOrDefault(i => i.Tag == latest.Tag);
+    Install InstalledLatest => InstalledOf(latest);
+    Install InstalledOf(Release r) => r == null ? null : installs.FirstOrDefault(i => i.Tag == r.Tag);
+    List<Release> releases = new();
+    Release shown; // version affichee sur la page des mises a jour (choisie dans la liste)
 
     void RefreshUpdPill(string text = null)
     {
@@ -524,15 +535,17 @@ public partial class MainWin : Window
 
     void FillUpdatePage()
     {
-        if (latest == null) return;
-        var inst = InstalledLatest;
-        F<TextBlock>("UpdTitle").Text = (inst != null ? "Dernière version : " : "Nouvelle version : ") + latest.Tag + (latest.Prerelease ? "   [Test]" : "");
-        F<TextBlock>("UpdSub").Text = $"Publiée le {latest.Published:dd/MM/yyyy}  ·  officielle (github.com/larpcity/larp)  ·  {latest.ZipSize / 1048576} Mo  ·  pour carte {(Vendor == "amd" ? "AMD" : "NVIDIA")}";
-        F<TextBlock>("UpdNotes").Text = latest.ShortNotes();
+        if (shown == null) shown = latest;
+        if (shown == null) return;
+        RefreshVersionPicker();
+        var inst = InstalledOf(shown);
+        F<TextBlock>("UpdTitle").Text = $"larp {shown.Tag}  ·  {(shown.Stable ? "version stable" : "version de test")}" + (shown == latest ? "  ·  conseillée" : "");
+        F<TextBlock>("UpdSub").Text = $"Publiée le {shown.Published:dd/MM/yyyy}  ·  officielle (github.com/larpcity/larp)  ·  {shown.ZipSize / 1048576} Mo  ·  pour carte {(Vendor == "amd" ? "AMD" : "NVIDIA")}";
+        F<TextBlock>("UpdNotes").Text = shown.ShortNotes();
         var warn = new List<string>();
-        if (latest.Prerelease) warn.Add("Version de test : ta version actuelle est gardée, tu pourras y revenir dans les réglages.");
-        if (latest.FullShaderRebuild) warn.Add("Shaders recompilés au premier lancement (quelques minutes).");
-        if (latest.Sha256 == "") warn.Add("Le dépôt ne publie pas d'empreinte pour ce fichier : il ne pourra pas être vérifié.");
+        if (shown.Prerelease) warn.Add("Version de test (pré-version) : elle peut avoir des bugs. Ta version actuelle est gardée, tu pourras y revenir dans les réglages.");
+        if (shown.FullShaderRebuild) warn.Add("Shaders recompilés au premier lancement (quelques minutes).");
+        if (shown.Sha256 == "") warn.Add("Le dépôt ne publie pas d'empreinte pour ce fichier : il ne pourra pas être vérifié.");
         F<TextBlock>("UpdWarn").Text = string.Join("\n", warn);
         var btn = F<Button>("UpdInstall");
         if (inst != null)
@@ -546,8 +559,9 @@ public partial class MainWin : Window
 
     async Task OnInstall()
     {
-        if (latest == null || busy) return;
-        var inst = InstalledLatest;
+        var rel = shown ?? latest;
+        if (rel == null || busy) return;
+        var inst = InstalledOf(rel);
         if (inst != null) { SelectInstall(inst); FillUpdatePage(); return; }
         if (Running) { F<TextBlock>("UpdStatus").Text = "Ferme le jeu avant d'installer."; return; }
         busy = true; RefreshPlay();
@@ -555,12 +569,12 @@ public partial class MainWin : Window
         var prog = new Progress<(int pct, string msg)>(p => { F<ProgressBar>("UpdBar").Value = p.pct; F<TextBlock>("UpdStatus").Text = p.msg; });
         try
         {
-            var ni = await Ops.InstallRelease(latest, Root, cur, Ops.CheckGame(cfg.GameExe) == null ? cfg.GameExe : null, cfg, prog);
+            var ni = await Ops.InstallRelease(rel, Root, cur, Ops.CheckGame(cfg.GameExe) == null ? cfg.GameExe : null, cfg, prog);
             busy = false;
             installs = Install.Scan(Root);
             SelectInstall(installs.First(i => i.Dir == ni.Dir));
-            F<TextBlock>("UpdStatus").Text = $"Prêt : {latest.Tag} est maintenant la version utilisée."
-                + (latest.FullShaderRebuild ? " Le premier lancement recompile les shaders." : "");
+            F<TextBlock>("UpdStatus").Text = $"Prêt : {rel.Tag} est maintenant la version utilisée."
+                + (rel.FullShaderRebuild ? " Le premier lancement recompile les shaders." : "");
             F<Button>("UpdInstall").Content = "Déjà utilisée";
         }
         catch (Exception ex)

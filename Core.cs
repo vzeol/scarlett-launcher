@@ -25,7 +25,7 @@ namespace ScarlettLauncher;
 public static class SelfUpdate
 {
     // A changer a chaque release (tag GitHub "v" + cette valeur).
-    public const string VersionText = "1.1.5";
+    public const string VersionText = "1.2.0";
     public const string Repo = "vzeol/scarlett-launcher";
 
     public static Version Current => typeof(SelfUpdate).Assembly.GetName().Version;
@@ -113,6 +113,7 @@ public class Config
     public bool AutoUpdateLauncher { get; set; }
     public bool AutoBackup { get; set; } = true;
     public Dictionary<string, double> Playtime { get; set; } = new();
+    public bool TestVersions { get; set; }
 
     [ScriptIgnore] public static string Dir => AppDomain.CurrentDomain.BaseDirectory;
     [ScriptIgnore] static string FilePath => Path.Combine(Dir, "launcher.json");
@@ -230,18 +231,32 @@ public class Release
     public bool Prerelease;
     public DateTime Published;
 
-    public static async Task<Release> Latest(string vendor)
+    // Stable = version officielle du depot ; Test = marquee "pre-release" par larp.
+    public bool Stable => !Prerelease;
+    public string Kind => Prerelease ? "Test" : "Stable";
+
+    public static async Task<Release> Latest(string vendor, bool includeTest = false) =>
+        (await All(vendor)).FirstOrDefault(r => includeTest || r.Stable);
+
+    // Toutes les versions Windows publiees pour cette carte, de la plus recente a la plus ancienne.
+    // Le build est reconnu au nom du fichier : "windows-amd" pour AMD, "windows" sans "amd" pour NVIDIA.
+    public static async Task<List<Release>> All(string vendor)
     {
         using var http = Http();
-        var json = await http.GetStringAsync("https://api.github.com/repos/larpcity/larp/releases?per_page=40");
+        var json = await http.GetStringAsync("https://api.github.com/repos/larpcity/larp/releases?per_page=60");
         var list = new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Deserialize<List<Dictionary<string, object>>>(json);
-        var pattern = vendor == "amd" ? @"^v\d+\.\d+\.\d+-amd(\.\d+)?$" : @"^v\d+\.\d+\.\d+$";
+        var result = new List<Release>();
         foreach (var r in list)
         {
             var tag = r["tag_name"] as string ?? "";
-            if (!Regex.IsMatch(tag, pattern) || (r["draft"] is bool d && d)) continue;
+            if (r["draft"] is bool d && d) continue;
             var assets = r["assets"] as System.Collections.ArrayList;
-            var zip = assets?.Cast<Dictionary<string, object>>().FirstOrDefault(a => (a["name"] as string ?? "").EndsWith("FULL.zip") && (a["name"] as string).Contains("windows"));
+            var zip = assets?.Cast<Dictionary<string, object>>().FirstOrDefault(a =>
+            {
+                var n = (a["name"] as string ?? "").ToLowerInvariant();
+                if (!n.EndsWith("full.zip") || !n.Contains("windows")) return false;
+                return vendor == "amd" ? n.Contains("windows-amd") : !n.Contains("amd");
+            });
             if (zip == null) continue;
             var rel = new Release
             {
@@ -255,9 +270,9 @@ public class Release
                 Sha256 = ((zip.ContainsKey("digest") ? zip["digest"] as string : null) ?? "").Replace("sha256:", "").ToLowerInvariant(),
             };
             DateTime.TryParse(r["published_at"] as string, out rel.Published);
-            return rel;
+            result.Add(rel);
         }
-        return null;
+        return result;
     }
 
     public static HttpClient Http()

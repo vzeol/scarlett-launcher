@@ -85,12 +85,13 @@ public partial class MainWin
         Step(p, 3, "larp, le moteur qui fait tourner le jeu", cur != null ? $"Installé : {cur.Label}" : "Pas encore installé. Le launcher télécharge la bonne version pour ta carte.",
             cur != null, cur != null ? null : "Installer larp", async () => { Show("Upd"); await CheckUpdates(); });
 
-        var card = StepCard(p, 4, "Qualité graphique", "Choisis selon ta carte, tu pourras affiner plus tard.", true);
+        bool presetOk = new[] { "bas", "moyen", "eleve", "ultra" }.Contains(cfg.Preset);
+        var card = StepCard(p, 4, "Qualité graphique", "Choisis selon ta carte, tu pourras affiner plus tard.", presetOk);
         var w = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
         foreach (var (id, label) in new[] { ("bas", "Bas"), ("moyen", "Moyen"), ("eleve", "Élevé"), ("ultra", "Ultra") })
         {
             var rb = new RadioButton { Content = label + (id == Recommended ? "  (recommandé)" : ""), GroupName = "setup_preset", Style = (Style)root.FindResource("Pill"), IsChecked = cfg.Preset == id };
-            rb.Checked += (s, e) => { var v = Ops.PresetValues(id); cfg.SeriesS = v.s; cfg.Upscale = v.up; cfg.Textures = v.tex; cfg.Preset = id; cfg.Save(); ApplyGraphicsNow(); };
+            rb.Checked += (s, e) => { var v = Ops.PresetValues(id); cfg.SeriesS = v.s; cfg.Upscale = v.up; cfg.Textures = v.tex; cfg.Preset = id; cfg.Save(); ApplyGraphicsNow(); if (!presetOk) Dispatcher.BeginInvoke(new Action(RefreshSetup)); };
             w.Children.Add(rb);
         }
         card.Children.Add(w);
@@ -392,7 +393,8 @@ public partial class MainWin
         SmallBtn("Relancer l'assistant de configuration", () => { Show("Setup"); RefreshSetup(); }, t);
         nvBtn = SmallBtn("Corriger les crashs « Device Lost » (NVIDIA)", NvProfile, t);
         Row("shortcut", "Raccourci sur le bureau", "Pour ouvrir le launcher sans aller le chercher. Suit le launcher si tu déplaces son dossier", v => { if (!SetShortcut(v)) RefreshExtras(); });
-        Row("autoupd","Installer tout seul les mises à jour du launcher", "Au démarrage, jamais pendant une partie", v => { cfg.AutoUpdateLauncher = v; cfg.Save(); });
+        Row("testver", "Me proposer aussi les versions de test de larp", "Sinon seules les versions stables sont conseillées. Toutes restent au choix dans la liste des versions", v => { cfg.TestVersions = v; cfg.Save(); _ = CheckUpdates(); });
+        Row("autoupd", "Installer tout seul les mises à jour du launcher", "Au démarrage, jamais pendant une partie", v => { cfg.AutoUpdateLauncher = v; cfg.Save(); });
     }
 
     Button nvBtn;
@@ -404,6 +406,7 @@ public partial class MainWin
         switches["autobackup"].IsChecked = cfg.AutoBackup;
         switches["autoupd"].IsChecked = cfg.AutoUpdateLauncher;
         switches["shortcut"].IsChecked = HasShortcut;
+        switches["testver"].IsChecked = cfg.TestVersions;
         syncing = false;
         nvBtn.Visibility = Vendor == "nvidia" ? Visibility.Visible : Visibility.Collapsed;
 
@@ -551,5 +554,94 @@ public partial class MainWin
         if (!cfg.AutoUpdateLauncher || !SelfUpdate.IsNewer(selfInfo) || Running || busy) return;
         try { selfBusy = true; RefreshSelf(); await SelfUpdate.DownloadAndSwap(selfInfo); Application.Current.Shutdown(); }
         catch (Exception ex) { selfBusy = false; selfError = "échec : " + ex.Message; RefreshSelf(); }
+    }
+
+    // ---------------- Choix de la version de larp (liste deroulante : stables puis versions de test)
+    Button verBtn;
+    System.Windows.Controls.Primitives.Popup verPop;
+    StackPanel verList;
+    DateTime verClosedAt;
+
+    void BuildVersionPicker()
+    {
+        var head = F<StackPanel>("UpdHead");
+        var row = new WrapPanel { Margin = new Thickness(0, 0, 0, 14) };
+        row.Children.Add(new TextBlock { Text = "Version à installer :", Foreground = MutedBrush, FontSize = 13, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) });
+        verBtn = new Button { Style = (Style)root.FindResource("Btn"), Padding = new Thickness(14, 7, 14, 7) };
+        verList = new StackPanel();
+        verPop = new System.Windows.Controls.Primitives.Popup
+        {
+            PlacementTarget = verBtn,
+            Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom,
+            VerticalOffset = 4,
+            StaysOpen = false,
+            AllowsTransparency = true,
+            Child = new Border
+            {
+                Background = new SolidColorBrush(Color.FromRgb(0x22, 0x1D, 0x2C)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(0x3A, 0x33, 0x48)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(6),
+                Child = new ScrollViewer { Content = verList, MaxHeight = 420, VerticalScrollBarVisibility = ScrollBarVisibility.Auto },
+            },
+        };
+        verPop.Closed += (s, e) => verClosedAt = DateTime.Now;
+        // Un clic sur le bouton pendant que la liste est ouverte la ferme (sans la rouvrir aussitot).
+        verBtn.Click += (s, e) => { if ((DateTime.Now - verClosedAt).TotalMilliseconds > 250) verPop.IsOpen = true; };
+        row.Children.Add(verBtn);
+        row.Children.Add(verPop);
+        head.Children.Insert(1, row);
+    }
+
+    void RefreshVersionPicker()
+    {
+        if (verBtn == null || shown == null) return;
+        verBtn.Content = $"{shown.Tag}  ·  {(shown.Stable ? "Stable" : "Test")}   ▾";
+        verList.Children.Clear();
+        void Group(string title, string help, IEnumerable<Release> rs)
+        {
+            var l = rs.ToList();
+            if (l.Count == 0) return;
+            verList.Children.Add(new TextBlock { Text = title, Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0x7A, 0xA8)), FontSize = 11.5, FontWeight = FontWeights.SemiBold, Margin = new Thickness(8, verList.Children.Count == 0 ? 4 : 12, 8, 0) });
+            verList.Children.Add(new TextBlock { Text = help, Foreground = MutedBrush, FontSize = 11.5, Margin = new Thickness(8, 1, 8, 4) });
+            foreach (var r in l) verList.Children.Add(VersionItem(r));
+        }
+        Group("STABLES", "Versions officielles : le meilleur choix pour jouer.", releases.Where(r => r.Stable));
+        Group("VERSIONS DE TEST", "Pré-versions : plus récentes, mais parfois des bugs.", releases.Where(r => !r.Stable));
+    }
+
+    // Verification : la liste deroulante s'affiche dans sa propre fenetre, on la rend a part.
+    public void CaptureVersionList(string png)
+    {
+        if (verPop?.Child is not FrameworkElement el) return;
+        el.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        el.Arrange(new Rect(el.DesiredSize));
+        el.UpdateLayout();
+        var bmp = new System.Windows.Media.Imaging.RenderTargetBitmap((int)Math.Ceiling(el.ActualWidth), (int)Math.Ceiling(el.ActualHeight), 96, 96, PixelFormats.Pbgra32);
+        bmp.Render(el);
+        var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+        enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
+        using var fs = File.Create(png);
+        enc.Save(fs);
+    }
+
+    Button VersionItem(Release r)
+    {
+        var inst = InstalledOf(r);
+        string state = inst == null ? "" : cur != null && inst.Dir == cur.Dir ? "utilisée" : "installée";
+        var g = new Grid { Width = 380 };
+        g.ColumnDefinitions.Add(new ColumnDefinition());
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var left = new StackPanel { Orientation = Orientation.Horizontal };
+        left.Children.Add(new TextBlock { Text = r.Tag, FontSize = 13.5, Foreground = Brushes.White, FontWeight = r == shown ? FontWeights.Bold : FontWeights.Normal });
+        if (r == latest) left.Children.Add(new TextBlock { Text = "  conseillée", FontSize = 12, Foreground = OkBrush, VerticalAlignment = VerticalAlignment.Center });
+        var right = new TextBlock { Text = r.Published.ToString("dd/MM") + (state != "" ? "  ·  " + state : ""), FontSize = 12, Foreground = state == "utilisée" ? OkBrush : MutedBrush, VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(right, 1);
+        g.Children.Add(left); g.Children.Add(right);
+        var b = new Button { Content = g, Style = (Style)root.FindResource("Btn"), Padding = new Thickness(10, 7, 10, 7), Margin = new Thickness(0, 1, 0, 1),
+            Background = r == shown ? new SolidColorBrush(Color.FromRgb(0x3A, 0x1E, 0x33)) : Brushes.Transparent };
+        b.Click += (s, e) => { shown = r; verPop.IsOpen = false; FillUpdatePage(); };
+        return b;
     }
 }
