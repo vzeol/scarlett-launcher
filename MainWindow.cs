@@ -163,7 +163,7 @@ public partial class MainWin : Window
         </TextBlock>
         <TextBlock x:Name='SubLine' Foreground='#9A93A8' FontSize='13' HorizontalAlignment='Center' TextAlignment='Center' Margin='0,0,0,18'/>
         <StackPanel Orientation='Horizontal' HorizontalAlignment='Center' Margin='0,0,0,26'>
-          <Border CornerRadius='8' Background='#221D2C' Padding='12,5' Margin='0,0,8,0'><TextBlock x:Name='VerPill' Foreground='#C9C2D6' FontSize='12'/></Border>
+          <Button x:Name='VerBtn' Style='{StaticResource Btn}' Background='#221D2C' Padding='12,5' Margin='0,0,8,0' ToolTip='Changer de version de larp'><TextBlock x:Name='VerPill' Foreground='#C9C2D6' FontSize='12'/></Button>
           <Button x:Name='UpdPill' Style='{StaticResource Btn}' Padding='12,5' FontSize='12' Background='#2A2436'/>
         </StackPanel>
         <Button x:Name='PlayBtn' Style='{StaticResource Btn}' Width='280' Height='62' FontSize='20' FontWeight='SemiBold' Foreground='White'>
@@ -188,7 +188,11 @@ public partial class MainWin : Window
         <TextBlock x:Name='UpdSub' Foreground='#9A93A8' FontSize='12' Margin='0,4,0,12'/>
       </StackPanel>
       <Border Grid.Row='1' Background='#1D1926' CornerRadius='10' Padding='14,10'>
-        <ScrollViewer VerticalScrollBarVisibility='Auto'><TextBlock x:Name='UpdNotes' FontSize='12.5' Foreground='#C9C2D6' LineHeight='20'/></ScrollViewer>
+        <ScrollViewer VerticalScrollBarVisibility='Auto'><StackPanel>
+          <TextBlock x:Name='UpdSummary' FontSize='13.5' Foreground='#EDE8F5' LineHeight='22' TextWrapping='Wrap' Margin='0,4,0,10'/>
+          <Button x:Name='UpdDetailsBtn' Style='{StaticResource Link}' HorizontalAlignment='Left' Content='Voir le détail technique (en anglais)  ▾'/>
+          <TextBlock x:Name='UpdNotes' FontSize='12' Foreground='#9A93A8' LineHeight='19' TextWrapping='Wrap' Margin='0,10,0,0' Visibility='Collapsed'/>
+        </StackPanel></ScrollViewer>
       </Border>
       <StackPanel Grid.Row='2' Margin='0,12,0,0'>
         <TextBlock x:Name='UpdWarn' Foreground='#FFB454' FontSize='12.5' Margin='0,0,0,10'/>
@@ -324,7 +328,7 @@ public partial class MainWin : Window
     string Vendor => cfg.Gpu == "auto" ? gpu.Vendor : cfg.Gpu;
     string UpscalerName => Vendor == "nvidia" ? "DLSS" : "FSR";
     string Root => Config.Abs(cfg.VersionsRoot);
-    bool Running => Ops.Larps().Length > 0 || (gameProc != null && !gameProc.HasExited);
+    bool Running => !Ops.Preparing && (Ops.Larps().Length > 0 || (gameProc != null && !gameProc.HasExited));
 
     public MainWin()
     {
@@ -358,6 +362,8 @@ public partial class MainWin : Window
         F<Button>("PlayBtn").Click += async (s, e) => await OnPlay();
         F<Button>("UpdPill").Click += (s, e) => OnUpdPill();
         F<Button>("UpdInstall").Click += async (s, e) => await OnInstall();
+        F<Button>("UpdDetailsBtn").Click += (s, e) => SetDetails(!detailsOpen);
+        F<Button>("VerBtn").Click += (s, e) => ShowVersionMenu();
 
         cfg = Config.Load();
         gpu = GpuInfo.Detect();
@@ -419,6 +425,7 @@ public partial class MainWin : Window
         if (page == "Upd") FillUpdatePage();
         if (page == "Journal") RefreshJournal(true);
         if (page == "Setup") RefreshSetup();
+        if (page == "Set") RefreshPad();
         Show(page);
     }
 
@@ -453,7 +460,7 @@ public partial class MainWin : Window
     {
         var console = cfg.SeriesS ? "Xbox Series S" : "Xbox Series X";
         F<TextBlock>("SubLine").Text = $"{gpu.Name}  ·  {console}  ·  {PresetLabel(cfg.Preset)}";
-        F<TextBlock>("VerPill").Text = cur == null ? "Aucune version installée" : cur.Label;
+        F<TextBlock>("VerPill").Text = cur == null ? "Aucune version installée" : cur.Label + CurKind() + "   ▾";
         RefreshUpdPill();
         RefreshPlay();
     }
@@ -534,13 +541,24 @@ public partial class MainWin : Window
         try
         {
             releases = await Release.All(Vendor);
-            latest = releases.FirstOrDefault(r => cfg.TestVersions || r.Stable) ?? releases.FirstOrDefault();
+            PickLatest();
             shown = latest;
             if (latest == null) latestError = "Aucune version trouvée sur le dépôt.";
         }
         catch { latestError = "Pas de connexion au dépôt GitHub."; }
+        RefreshHome();
         RefreshUpdPill();
         FillUpdatePage();
+    }
+
+    // Version conseillee. Sur une beta, on suit aussi les betas ; sur une stable, seulement les stables (sauf interrupteur).
+    void PickLatest()
+    {
+        if (releases.Count == 0) return;
+        bool onBeta = cur != null && releases.Any(r => r.Tag == cur.Tag && !r.Stable);
+        latest = releases.Where(r => cfg.TestVersions || onBeta || r.Stable)
+                     .OrderByDescending(r => Release.Num(r.Tag) ?? new Version(0, 0)).ThenByDescending(r => r.Published)
+                     .FirstOrDefault() ?? releases.FirstOrDefault();
     }
 
     Install InstalledLatest => InstalledOf(latest);
@@ -557,10 +575,9 @@ public partial class MainWin : Window
         if (text != null) { b.Content = text; return; }
         if (latestError != null) { b.Content = latestError.Length > 40 ? "Mises à jour indisponibles" : latestError; b.ToolTip = latestError; return; }
         if (latest == null) { b.Content = "Vérifier les mises à jour"; return; }
-        var inst = InstalledLatest;
-        if (inst != null && cur != null && inst.Dir == cur.Dir) { b.Content = "✓ À jour"; b.Foreground = new SolidColorBrush(Color.FromRgb(0x6B, 0xE0, 0x9E)); }
-        else if (inst != null) b.Content = $"{latest.Tag} installée à côté";
-        else if (cur != null && !latest.NewerThan(cur.Tag)) { b.Content = "✓ Version récente"; b.ToolTip = $"Tu utilises une version plus récente que la dernière stable ({latest.Tag}). Toutes les versions sont dans la liste."; b.Foreground = new SolidColorBrush(Color.FromRgb(0x6B, 0xE0, 0x9E)); }
+        b.ToolTip = null;
+        // A jour : la derniere version est deja installee (utilisee ou non), ou la tienne est plus recente.
+        if (InstalledLatest != null || (cur != null && !latest.NewerThan(cur.Tag))) { b.Content = "✓ À jour"; b.Foreground = new SolidColorBrush(Color.FromRgb(0x6B, 0xE0, 0x9E)); }
         else { b.Content = $"↑ {latest.Tag} disponible"; b.Background = new SolidColorBrush(Color.FromRgb(0x4A, 0x32, 0x16)); b.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0xB4, 0x54)); }
     }
 
@@ -568,8 +585,45 @@ public partial class MainWin : Window
     {
         cameFromSetup = false;
         if (latest == null) { await CheckUpdates(); if (latest == null) return; }
+        // Si ta version est deja plus recente que la conseillee, la page s'ouvre sur la tienne.
+        shown = cur != null && !latest.NewerThan(cur.Tag) ? releases.FirstOrDefault(r => r.Tag == cur.Tag) ?? latest : latest;
         FillUpdatePage();
         Show("Upd");
+    }
+
+    // " · Stable" / " · Bêta" d'apres le depot (vide tant que la liste n'est pas chargee)
+    string CurKind()
+    {
+        var r = cur == null ? null : releases.FirstOrDefault(x => x.Tag == cur.Tag);
+        return r == null ? "" : "  ·  " + r.Kind;
+    }
+
+    bool detailsOpen;
+    void SetDetails(bool open)
+    {
+        detailsOpen = open;
+        F<TextBlock>("UpdNotes").Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        F<Button>("UpdDetailsBtn").Content = open ? "Masquer le détail technique  ▴" : "Voir le détail technique (en anglais)  ▾";
+    }
+
+    // Ce qu'un utilisateur doit savoir sur cette version, en clair.
+    string Summary(Release r, Install inst)
+    {
+        var l = new List<string>();
+        bool used = inst != null && cur != null && inst.Dir == cur.Dir;
+        bool older = cur != null && inst == null && r.Tag != cur.Tag && !r.NewerThan(cur.Tag);
+        if (used) l.Add("✓  C'est la version que tu utilises en ce moment.");
+        else if (inst != null) l.Add($"✓  Déjà installée sur ton PC : tu peux la reprendre d'un clic.");
+        l.Add(r.Stable ? "•  Version stable : officielle et testée, la plus sûre pour jouer."
+                       : "•  Version bêta : les dernières nouveautés de larp, mais elle peut avoir des bugs.");
+        if (older) l.Add($"•  Plus ancienne que ta version actuelle ({cur.Tag}) : utile seulement pour revenir en arrière si tu as un problème.");
+        else if (cur != null && inst == null && r.NewerThan(cur.Tag)) l.Add($"•  Plus récente que ta version actuelle ({cur.Tag}).");
+        if (inst == null)
+        {
+            l.Add($"•  {r.ZipSize / 1048576} Mo à télécharger. Elle s'installe dans un dossier à part : ta version actuelle, tes réglages et tes saves sont gardés.");
+            if (r.FullShaderRebuild) l.Add("•  Au premier lancement, le jeu prépare ses shaders : quelques minutes de saccades, c'est normal.");
+        }
+        return string.Join("\n", l);
     }
 
     void FillUpdatePage()
@@ -578,13 +632,13 @@ public partial class MainWin : Window
         if (shown == null) return;
         RefreshVersionPicker();
         var inst = InstalledOf(shown);
-        F<TextBlock>("UpdTitle").Text = $"larp {shown.Tag}  ·  {(shown.Stable ? "version stable" : "version de test")}" + (shown == latest ? "  ·  conseillée" : "");
-        F<TextBlock>("UpdSub").Text = $"Publiée le {shown.Published:dd/MM/yyyy}  ·  officielle (github.com/larpcity/larp)  ·  {shown.ZipSize / 1048576} Mo  ·  pour carte {(Vendor == "amd" ? "AMD" : "NVIDIA")}";
+        bool advised = shown == latest && (cur == null || latest.NewerThan(cur.Tag) || latest.Tag == cur.Tag);
+        F<TextBlock>("UpdTitle").Text = $"larp {shown.Tag}  ·  {(shown.Stable ? "version stable" : "version bêta")}" + (advised ? "  ·  conseillée" : "");
+        F<TextBlock>("UpdSub").Text = $"Publiée le {shown.Published:dd/MM/yyyy}  ·  officielle (github.com/larpcity/larp)  ·  pour carte {(Vendor == "amd" ? "AMD" : "NVIDIA")}";
+        F<TextBlock>("UpdSummary").Text = Summary(shown, inst);
         F<TextBlock>("UpdNotes").Text = shown.ShortNotes();
+        SetDetails(false);
         var warn = new List<string>();
-        bool otherKept = cur != null && (inst == null || inst.Dir != cur.Dir);
-        if (shown.Prerelease) warn.Add("Version de test (pré-version) : elle peut avoir des bugs." + (otherKept ? " Ta version actuelle est gardée, tu pourras y revenir dans les réglages." : ""));
-        if (shown.FullShaderRebuild) warn.Add("Shaders recompilés au premier lancement (quelques minutes).");
         if (shown.Sha256 == "") warn.Add("Le dépôt ne publie pas d'empreinte pour ce fichier : il ne pourra pas être vérifié.");
         F<TextBlock>("UpdWarn").Text = string.Join("\n", warn);
         var btn = F<Button>("UpdInstall");
@@ -596,7 +650,12 @@ public partial class MainWin : Window
             btn.IsEnabled = !busy;
             F<TextBlock>("UpdStatus").Text = used ? $"Installée et utilisée (dossier « {inst.Folder} »)." : $"Déjà installée dans « {inst.Folder} ».";
         }
-        else { btn.Content = "Installer"; btn.IsEnabled = !busy; F<TextBlock>("UpdStatus").Text = "Elle sera installée à côté : rien n'est écrasé."; }
+        else
+        {
+            btn.Content = "Installer";
+            btn.IsEnabled = !busy;
+            F<TextBlock>("UpdStatus").Text = "";
+        }
     }
 
     async Task OnInstall()
@@ -623,8 +682,17 @@ public partial class MainWin : Window
             SelectInstall(installs.First(i => i.Dir == ni.Dir));
             // Les messages de progression arrivent en differe : on les laisse passer avant le message final.
             await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Background);
+            bool prepared = false;
+            if (Ops.NotLaunched(cur))
+            {
+                busy = true;
+                F<TextBlock>("UpdStatus").Text = PrepareText;
+                prepared = await Ops.PrepareSettings(cur, cfg, Vendor);
+                busy = false;
+            }
             FillUpdatePage();
             F<TextBlock>("UpdStatus").Text = $"Prêt : {rel.Tag} est installée et c'est maintenant la version utilisée."
+                + (prepared ? " Ses réglages sont prêts dans Réglages → Graphismes et contrôles." : "")
                 + (rel.FullShaderRebuild ? " Le premier lancement recompile les shaders." : "");
         }
         catch (Exception ex)
@@ -636,9 +704,29 @@ public partial class MainWin : Window
         RefreshAll();
     }
 
+    const string PrepareText = "Préparation des réglages… larp ne crée la liste de ses réglages qu'en démarrant le jeu : "
+        + "il est lancé environ 2 secondes puis fermé tout seul. Une fenêtre peut apparaître un instant, c'est normal. "
+        + "Tes saves ne sont pas touchées.";
+
+    async Task PrepareFromSettings(Button b, TextBlock note)
+    {
+        if (busy || Running) return;
+        busy = true; b.IsEnabled = false; RefreshPlay();
+        note.Text = PrepareText;
+        bool ok = await Ops.PrepareSettings(cur, cfg, Vendor);
+        busy = false; RefreshPlay();
+        Ops.ReadGraphicsInto(cur, cfg); cfg.Save();
+        RefreshSettings();
+        prepareFailed = !ok;
+        RebuildGame();
+    }
+
+    bool prepareFailed;
+
     void SelectInstall(Install i)
     {
-        cur = i; cfg.Current = i.Folder;
+        cur = i; cfg.Current = i.Folder; prepareFailed = false;
+        PickLatest();
         Ops.ReadGraphicsInto(cur, cfg);
         cfg.Save();
         RefreshAll();
@@ -737,6 +825,7 @@ public partial class MainWin : Window
         setPanel.Children.Add(launcherPanel);
         SetPills("tab", "game");
         gamePanel.Visibility = Visibility.Visible;
+        launcherPanel.Visibility = Visibility.Collapsed; // un seul onglet visible a l'ouverture
 
         // ---- Onglet jeu : preregages + tous les reglages F10 testes
         Target = gamePanel;
@@ -814,7 +903,8 @@ public partial class MainWin : Window
     // Ecrit le preregage tout de suite dans settings.ini (jeu ferme) ; sinon au prochain lancement.
     void ApplyGraphicsNow()
     {
-        if (cur != null && !Running) { try { Ops.ApplyGraphics(cur, cfg, Vendor); } catch (Exception ex) { Error(ex.Message); } }
+        // Pas de fichier de reglages tant que la version n'a pas ete lancee : applique apres le premier lancement.
+        if (cur != null && !Running && File.Exists(cur.SettingsIni)) { try { Ops.ApplyGraphics(cur, cfg, Vendor); } catch (Exception ex) { Error(ex.Message); } }
         RefreshSettings(); RefreshHome(); RebuildGame();
     }
 
@@ -872,15 +962,44 @@ public partial class MainWin : Window
         if (cur == null) return;
 
         var opts = Ops.ReadGameOptions(cur.SettingsIni);
-        if (opts.Count == 0)
+        bool firstRun = opts.Count == 0;
+        if (firstRun)
         {
-            Target = f10Panel; Section("RÉGLAGES DU JEU");
-            Muted("Lance le jeu une fois avec cette version : larp crée alors ses réglages, qui apparaîtront ici.", f10Panel);
-            return;
+            // Version jamais lancee : larp n'a pas encore ecrit la liste de ses options.
+            // On la reprend d'une autre version deja lancee ; les choix vont dans le fichier de cette version
+            // et sont reappliques juste apres sa premiere partie (OnRunningChanged).
+            var mine = Ops.ReadPictureRaw(cur.SettingsIni);
+            var tpl = installs.Where(i => i.Dir != cur.Dir).Select(i => Ops.ReadGameOptions(i.SettingsIni)).FirstOrDefault(l => l.Count > 0)
+                      ?? Ops.TemplateOptions(cur.SettingsIni);
+            if (tpl.Count == 0) tpl = null;
+            Target = f10Panel;
+            Section("CETTE VERSION N'A PAS ENCORE ÉTÉ LANCÉE");
+            var why = Muted((prepareFailed ? "La préparation n'a pas marché (jeu introuvable ou déjà lancé ?).\n" : "")
+                + "larp ne crée la liste exacte de ses réglages qu'en démarrant le jeu. Le bouton ci-dessous le lance "
+                + "environ 2 secondes puis le ferme tout seul : une fenêtre peut apparaître un instant, tes saves ne sont pas touchées."
+                + (tpl == null ? "" : "\nEn attendant, voici les réglages habituels de larp : ce que tu choisis ici est gardé."), f10Panel);
+            why.TextWrapping = TextWrapping.Wrap;
+            var wp = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+            f10Panel.Children.Add(wp);
+            Button pb = null;
+            pb = SmallBtn("Préparer les réglages (2 s)", () => _ = PrepareFromSettings(pb, why), wp);
+            if (tpl != null)
+            {
+                foreach (var o in tpl)
+                {
+                    o.File = cur.SettingsIni;
+                    // Pas encore choisi ici = la valeur par defaut de larp (pas celle de l'autre version).
+                    var v = mine.TryGetValue(o.Key, out var m) ? m : o.Values.Contains("default") ? "default" : o.Value;
+                    o.Value = v; if (!o.Values.Contains(v)) o.Values.Insert(0, v);
+                }
+                opts = tpl;
+            }
         }
         // Le plafond d'images vient d'options.ini (il passe avant celui du menu).
         var optIni = Path.Combine(cur.Dir, "options.ini");
         var fr = opts.FirstOrDefault(o => o.Key == "frame_rate");
+        if (fr == null && Ops.ReadFlat(optIni, "frame_rate") != null)
+            opts.Add(fr = new Ops.GameOption { Key = "frame_rate" });
         if (fr != null)
         {
             fr.File = optIni; fr.Values = new List<string> { "30", "40", "60" };
@@ -998,7 +1117,7 @@ public partial class MainWin : Window
             var rb = new RadioButton { Style = (Style)root.FindResource("Pill"), GroupName = "ver", Tag = i.Folder, IsEnabled = !run && !busy, HorizontalAlignment = HorizontalAlignment.Stretch };
             var sp = new StackPanel();
             sp.Children.Add(new TextBlock { Text = i.Label, FontSize = 13, Foreground = rb.Foreground });
-            sp.Children.Add(new TextBlock { Text = (i.LastPlayed > DateTime.MinValue ? "Dernière partie : " + i.LastPlayed.ToString("dd/MM HH:mm") + "  ·  " : "") + i.Build, FontSize = 11, Foreground = new SolidColorBrush(Color.FromRgb(0x8A, 0x83, 0x98)), TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap });
+            sp.Children.Add(new TextBlock { Text = (i.LastPlayed > DateTime.MinValue ? "Dernière partie : " + i.LastPlayed.ToString("dd/MM HH:mm") + "  ·  " : "") + (releases.FirstOrDefault(r => r.Tag == i.Tag) is Release rk ? "Version " + rk.Kind.ToLowerInvariant() : i.Tag), FontSize = 11, Foreground = new SolidColorBrush(Color.FromRgb(0x8A, 0x83, 0x98)), TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap });
             rb.Content = sp;
             rb.IsChecked = cur != null && i.Dir == cur.Dir;
             var inst = i;
@@ -1015,8 +1134,10 @@ public partial class MainWin : Window
             "moyen" => $"Console Series S, rendu à 58 % puis {UpscalerName}, textures un cran plus bas.",
             "eleve" => $"Comme sur Xbox Series X : rendu à 67 % puis {UpscalerName}, textures pleines.",
             "ultra" => $"Series X rendue en natif 100 % ({UpscalerName} en anticrénelage seul). Très gourmand.",
-            _ => "Tes propres choix ci-dessous.",
-        } + (cfg.Preset == Recommended ? "  Recommandé pour ta carte." : "");
+            "perso" => "Tes propres réglages, modifiés à la main.",
+            _ => "Choisis un préréglage selon ta carte, tu pourras affiner ensuite.",
+        } + (cfg.Preset == Recommended ? "  Recommandé pour ta carte." : "")
+          + (cur != null && Ops.NotLaunched(cur) && Ops.PresetIds.Contains(cfg.Preset) ? "\nCette version n'a pas encore été lancée : le préréglage s'appliquera après ta première partie." : "");
         SetPills("console", cfg.SeriesS ? "s" : "x");
         SetPills("prompts", cfg.Prompts);
         syncing = true;
@@ -1026,6 +1147,7 @@ public partial class MainWin : Window
         switches["fast"].IsChecked = cfg.FastCompile;
         switches["wait"].IsChecked = cfg.PipelineWait;
         RefreshPerfHelp();
+        RefreshPad();
         syncing = false;
     }
 

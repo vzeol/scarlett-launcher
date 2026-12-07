@@ -246,9 +246,31 @@ public partial class MainWin
         RefreshPlay();
     }
 
+    bool presetPending;
+    Dictionary<string, string> picturePending;
+
     void OnRunningChanged(bool running)
     {
-        if (running) { sessionStart = DateTime.Now; sessionFolder = cur?.Folder; return; }
+        if (running)
+        {
+            sessionStart = DateTime.Now; sessionFolder = cur?.Folder;
+            presetPending = cur != null && Ops.NotLaunched(cur);
+            picturePending = presetPending ? Ops.ReadPictureRaw(cur.SettingsIni) : null;
+            return;
+        }
+        // Premier lancement d'une version : larp vient de creer ses reglages, on y remet les choix faits avant
+        // (ou le prereglage choisi s'il n'y en a pas).
+        if (presetPending && cur != null && !Ops.NotLaunched(cur))
+        {
+            try
+            {
+                if (Ops.PresetIds.Contains(cfg.Preset)) Ops.ApplyGraphics(cur, cfg, Vendor);
+                if (picturePending != null && picturePending.Count > 0) Ops.WritePicture(cur.SettingsIni, picturePending);
+            }
+            catch { }
+            RefreshAll();
+        }
+        presetPending = false; picturePending = null;
         if (sessionStart is DateTime t && sessionFolder != null)
         {
             var minutes = (DateTime.Now - t).TotalMinutes;
@@ -315,6 +337,44 @@ public partial class MainWin
             }
         MessageBox.Show("Sauvegarde restaurée.", "Scarlett Launcher");
         RefreshExtras();
+    }
+
+    // ---------------- DualSense : branchee ? en USB ou en Bluetooth ?
+    // Sony = VID 054C ; DualSense = PID 0CE6, DualSense Edge = PID 0DF2.
+    // On ne regarde que les peripheriques HID presents (une manette appairee mais eteinte n'en a pas).
+    static string DetectDualSense()
+    {
+        try
+        {
+            using var s = new System.Management.ManagementObjectSearcher(
+                "SELECT DeviceID FROM Win32_PnPEntity WHERE DeviceID LIKE 'HID%054C%'");
+            string found = null;
+            foreach (var o in s.Get())
+            {
+                var id = ((o["DeviceID"] as string) ?? "").ToUpperInvariant();
+                if (!id.Contains("PID_0CE6") && !id.Contains("PID&0CE6") && !id.Contains("PID_0DF2") && !id.Contains("PID&0DF2")) continue;
+                if (id.Contains("00001124-0000-1000-8000-00805F9B34FB") || id.Contains("VID&0002054C")) found ??= "Bluetooth";
+                else found = "USB";
+            }
+            return found;
+        }
+        catch { return null; }
+    }
+
+    string padState; DateTime padChecked;
+
+    void RefreshPad()
+    {
+        if (!switches.TryGetValue("rumble", out var cb) || !(cb.Parent is FrameworkElement row)) return;
+        if ((DateTime.Now - padChecked).TotalSeconds > 3) { padState = DetectDualSense(); padChecked = DateTime.Now; }
+        row.IsEnabled = padState != null;
+        row.Opacity = padState != null ? 1 : 0.45;
+        helps["rumble"].Text = padState switch
+        {
+            "USB" => "DualSense branchée en USB : les vibrations du jeu passent aussi dans L2 / R2.",
+            "Bluetooth" => "DualSense en Bluetooth : les gâchettes vibrent, mais les vibrations fines (haptiques) demandent un câble USB.",
+            _ => "Aucune DualSense détectée. Branche-la (USB ou Bluetooth) puis reviens sur cette page.",
+        };
     }
 
     // ---------------- Controles (controls.ini, lu au demarrage du jeu)
@@ -393,7 +453,7 @@ public partial class MainWin
         SmallBtn("Relancer l'assistant de configuration", () => { Show("Setup"); RefreshSetup(); }, t);
         nvBtn = SmallBtn("Corriger les crashs « Device Lost » (NVIDIA)", NvProfile, t);
         Row("shortcut", "Raccourci sur le bureau", "Pour ouvrir le launcher sans aller le chercher. Suit le launcher si tu déplaces son dossier", v => { if (!SetShortcut(v)) RefreshExtras(); });
-        Row("testver", "Me proposer aussi les versions de test de larp", "Sinon seules les versions stables sont conseillées. Toutes restent au choix dans la liste des versions", v => { cfg.TestVersions = v; cfg.Save(); _ = CheckUpdates(); });
+        Row("testver", "Me proposer aussi les versions bêta de larp", "Plus récentes mais parfois des bugs. Sinon seules les versions stables sont proposées. Toutes restent au choix dans la liste des versions", v => { cfg.TestVersions = v; cfg.Save(); _ = CheckUpdates(); });
         Row("autoupd", "Installer tout seul les mises à jour du launcher", "Au démarrage, jamais pendant une partie", v => { cfg.AutoUpdateLauncher = v; cfg.Save(); });
     }
 
@@ -645,11 +705,62 @@ public partial class MainWin
         // larp : seulement si une version est deja installee (sinon l'assistant s'en occupe).
         if (latest != null && cur != null && InstalledLatest == null && latest.NewerThan(cur.Tag) && cfg.IgnoredLarp != latest.Tag && F<FrameworkElement>("Setup").Visibility != Visibility.Visible)
         {
-            var r = Ask("Nouvelle version de larp", $"larp {latest.Tag} ({(latest.Stable ? "version stable" : "version de test")}) est disponible pour ta carte {(Vendor == "amd" ? "AMD" : "NVIDIA")}.\nTu utilises : {cur.Label}.\n\nElle s'installe à côté : ta version actuelle, tes réglages et tes saves sont gardés, tu peux revenir en arrière.",
+            var r = Ask("Nouvelle version de larp", $"larp {latest.Tag} ({(latest.Stable ? "version stable" : "version bêta")}) est disponible pour ta carte {(Vendor == "amd" ? "AMD" : "NVIDIA")}.\nTu utilises : {cur.Label}.\n\nElle s'installe à côté : ta version actuelle, tes réglages et tes saves sont gardés, tu peux revenir en arrière.",
                 "Voir la nouvelle version", "Plus tard", "Ignorer cette version");
             if (r == 0) { cameFromSetup = false; shown = latest; FillUpdatePage(); Show("Upd"); }
             if (r == 2) { cfg.IgnoredLarp = latest.Tag; cfg.Save(); RefreshUpdPill(); }
         }
+    }
+
+    // ---------------- Accueil : changer de version installee d'un clic
+    System.Windows.Controls.Primitives.Popup homeVerPop;
+
+    void ShowVersionMenu()
+    {
+        var btn = F<Button>("VerBtn");
+        var list = new StackPanel();
+        string Kind(Install i) { var r = releases.FirstOrDefault(x => x.Tag == i.Tag); return r == null ? "" : "  ·  " + r.Kind; }
+        foreach (var i in installs)
+        {
+            var inst = i;
+            bool active = cur != null && i.Dir == cur.Dir;
+            var g = new Grid { Width = 300 };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
+            g.ColumnDefinitions.Add(new ColumnDefinition());
+            g.Children.Add(new TextBlock { Text = active ? "✓" : "", Foreground = OkBrush, FontSize = 13 });
+            var t = new TextBlock { Text = i.Label + Kind(i), Foreground = Brushes.White, FontSize = 13, FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal };
+            Grid.SetColumn(t, 1); g.Children.Add(t);
+            var b = new Button { Content = g, Style = (Style)root.FindResource("Btn"), Background = Brushes.Transparent, Padding = new Thickness(10, 7, 10, 7), Margin = new Thickness(0, 1, 0, 1), IsEnabled = !Running || active };
+            b.Click += (s, e) => { homeVerPop.IsOpen = false; if (!active) { SelectInstall(inst); RefreshAll(); } };
+            var row = new Grid();
+            row.ColumnDefinitions.Add(new ColumnDefinition());
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.Children.Add(b);
+            if (!active)
+            {
+                // Corbeille : supprimer une version qu'on n'utilise pas (confirmation, part dans la corbeille Windows).
+                var del = new Button { Content = "🗑", Style = (Style)root.FindResource("Btn"), Background = Brushes.Transparent, Foreground = MutedBrush, Padding = new Thickness(8, 6, 8, 6), ToolTip = "Supprimer cette version", IsEnabled = !Running };
+                del.Click += (s, e) => { homeVerPop.IsOpen = false; DeleteInstall(inst); };
+                Grid.SetColumn(del, 1);
+                row.Children.Add(del);
+            }
+            list.Children.Add(row);
+        }
+        if (Running) list.Children.Add(new TextBlock { Text = "Ferme le jeu pour changer de version.", Foreground = MutedBrush, FontSize = 11.5, Margin = new Thickness(10, 4, 10, 2) });
+        var more = new Button { Content = "+  Installer une autre version…", Style = (Style)root.FindResource("Link"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(10, 8, 10, 4) };
+        more.Click += (s, e) => { homeVerPop.IsOpen = false; OnUpdPill(); };
+        list.Children.Add(more);
+        homeVerPop = new System.Windows.Controls.Primitives.Popup
+        {
+            PlacementTarget = btn, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom, VerticalOffset = 4,
+            StaysOpen = false, AllowsTransparency = true,
+            Child = new Border
+            {
+                Background = new SolidColorBrush(Color.FromRgb(0x22, 0x1D, 0x2C)), BorderBrush = new SolidColorBrush(Color.FromRgb(0x3A, 0x33, 0x48)),
+                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), Padding = new Thickness(6), Child = list,
+            },
+        };
+        homeVerPop.IsOpen = true;
     }
 
     // ---------------- Choix de la version de larp (liste deroulante : stables puis versions de test)
@@ -693,7 +804,7 @@ public partial class MainWin
     void RefreshVersionPicker()
     {
         if (verBtn == null || shown == null) return;
-        verBtn.Content = $"{shown.Tag}  ·  {(shown.Stable ? "Stable" : "Test")}   ▾";
+        verBtn.Content = $"{shown.Tag}  ·  {shown.Kind}   ▾";
         verList.Children.Clear();
         void Group(string title, string help, IEnumerable<Release> rs)
         {
@@ -704,7 +815,7 @@ public partial class MainWin
             foreach (var r in l) verList.Children.Add(VersionItem(r));
         }
         Group("STABLES", "Versions officielles : le meilleur choix pour jouer.", releases.Where(r => r.Stable));
-        Group("VERSIONS DE TEST", "Pré-versions : plus récentes, mais parfois des bugs.", releases.Where(r => !r.Stable));
+        Group("BÊTA", "Plus récentes, mais parfois des bugs.", releases.Where(r => !r.Stable));
     }
 
     // Verification : la liste deroulante s'affiche dans sa propre fenetre, on la rend a part.
@@ -731,7 +842,7 @@ public partial class MainWin
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var left = new StackPanel { Orientation = Orientation.Horizontal };
         left.Children.Add(new TextBlock { Text = r.Tag, FontSize = 13.5, Foreground = Brushes.White, FontWeight = r == shown ? FontWeights.Bold : FontWeights.Normal });
-        if (r == latest) left.Children.Add(new TextBlock { Text = "  conseillée", FontSize = 12, Foreground = OkBrush, VerticalAlignment = VerticalAlignment.Center });
+        if (r == latest && (cur == null || latest.NewerThan(cur.Tag) || latest.Tag == cur.Tag)) left.Children.Add(new TextBlock { Text = "  conseillée", FontSize = 12, Foreground = OkBrush, VerticalAlignment = VerticalAlignment.Center });
         var right = new TextBlock { Text = r.Published.ToString("dd/MM") + (state != "" ? "  ·  " + state : ""), FontSize = 12, Foreground = state == "utilisée" ? OkBrush : MutedBrush, VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(right, 1);
         g.Children.Add(left); g.Children.Add(right);

@@ -25,7 +25,7 @@ namespace ScarlettLauncher;
 public static class SelfUpdate
 {
     // A changer a chaque release (tag GitHub "v" + cette valeur).
-    public const string VersionText = "1.4.2";
+    public const string VersionText = "1.4.3";
     public const string Repo = "vzeol/scarlett-launcher";
 
     public static Version Current => typeof(SelfUpdate).Assembly.GetName().Version;
@@ -291,7 +291,7 @@ public class Release
 
     // Stable = version officielle du depot ; Test = marquee "pre-release" par larp.
     public bool Stable => !Prerelease;
-    public string Kind => Prerelease ? "Test" : "Stable";
+    public string Kind => Prerelease ? "Bêta" : "Stable";
 
     public static async Task<Release> Latest(string vendor, bool includeTest = false) =>
         (await All(vendor)).FirstOrDefault(r => includeTest || r.Stable);
@@ -490,13 +490,24 @@ public static class Ops
         public bool NextStart;
     }
 
-    public static List<GameOption> ReadGameOptions(string ini)
+    public static List<GameOption> ReadGameOptions(string ini) =>
+        File.Exists(ini) ? ReadGameOptions(File.ReadAllLines(ini), ini) : new List<GameOption>();
+
+    // Modele embarque (larp-options-modele.ini) : la liste des options quand aucune version n'a encore ete lancee.
+    public static List<GameOption> TemplateOptions(string ini)
+    {
+        using var s = typeof(Ops).Assembly.GetManifestResourceStream("larp-options-modele.ini");
+        if (s == null) return new List<GameOption>();
+        using var r = new StreamReader(s, Encoding.UTF8);
+        return ReadGameOptions(r.ReadToEnd().Split(new[] { "\r\n", "\n" }, StringSplitOptions.None), ini);
+    }
+
+    public static List<GameOption> ReadGameOptions(IEnumerable<string> lines, string ini)
     {
         var list = new List<GameOption>();
-        if (!File.Exists(ini)) return list;
         string sec = "";
         var comments = new List<string>();
-        foreach (var raw in File.ReadAllLines(ini))
+        foreach (var raw in lines)
         {
             var l = raw.Trim();
             if (l.StartsWith("[")) { sec = l.Trim('[', ']'); comments.Clear(); continue; }
@@ -529,6 +540,26 @@ public static class Ops
         }
         return list;
     }
+
+    // Valeurs brutes de [picture], meme sans les commentaires de larp (fichier ecrit avant le premier lancement).
+    public static Dictionary<string, string> ReadPictureRaw(string ini)
+    {
+        var d = new Dictionary<string, string>();
+        if (!File.Exists(ini)) return d;
+        string sec = "";
+        foreach (var raw in File.ReadAllLines(ini))
+        {
+            var l = raw.Trim();
+            if (l.StartsWith("[")) { sec = l.Trim('[', ']'); continue; }
+            if (sec != "picture" || l.StartsWith(";") || !l.Contains("=")) continue;
+            var kv = l.Split(new[] { '=' }, 2);
+            d[kv[0].Trim()] = kv[1].Trim();
+        }
+        return d;
+    }
+
+    // Vrai tant que larp n'a pas ecrit ses propres reglages (version jamais lancee).
+    public static bool NotLaunched(Install i) => ReadGameOptions(i.SettingsIni).Count == 0;
 
     // menu_style.ini : options de demarrage du menu F10 (cle = valeur, sans section).
     public static string ReadFlat(string ini, string key)
@@ -567,6 +598,8 @@ public static class Ops
 
     public static void ReadGraphicsInto(Install i, Config c)
     {
+        // Version jamais lancee : larp n'a pas encore ses reglages, on garde le prereglage choisi.
+        if (!File.Exists(i.SettingsIni)) return;
         var cur = ReadPicture(i.SettingsIni);
         if (cur.TryGetValue("upscaler_mode", out var u) && u != "default") c.Upscale = u;
         if (cur.TryGetValue("texture_detail", out var t)) c.Textures = t == "default" ? "full" : t;
@@ -783,6 +816,69 @@ public static class Ops
                 if (!await Task.Run(() => p.WaitForExit(15000))) p.Kill();
             }
             catch { }
+        }
+    }
+
+    // ---- Preparation des reglages d'une version jamais lancee.
+    // larp n'ecrit la liste de ses reglages (settings.ini, avec noms et valeurs possibles) qu'en demarrant le jeu.
+    // On le demarre donc dans un dossier temporaire, on le coupe des que le fichier est complet (~2 s, avant
+    // toute compilation de shaders), on garde seulement settings.ini et on efface le reste. Les saves de la
+    // version ne sont jamais touchees : larp ne voit que le dossier temporaire.
+    public static bool Preparing;
+
+    public static async Task<bool> PrepareSettings(Install i, Config c, string vendor)
+    {
+        if (!NotLaunched(i) || Larps().Length > 0) return false;
+        var game = GameDirOf(i);
+        if (game == null || CheckGame(game) != null) return false;
+        var tmp = Path.Combine(Path.GetTempPath(), "scarlett-preparation-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+        var data = Path.Combine(tmp, "data");
+        Directory.CreateDirectory(data); Directory.CreateDirectory(Path.Combine(tmp, "cache"));
+        Preparing = true;
+        Process p = null;
+        try
+        {
+            var psi = new ProcessStartInfo(Path.Combine(i.Dir, "bin", "larp.exe"), $"run \"{game}\" --execute")
+            {
+                WorkingDirectory = i.Dir, UseShellExecute = false, CreateNoWindow = true,
+                RedirectStandardOutput = true, RedirectStandardError = true,
+            };
+            psi.EnvironmentVariables["LARP_DATA_DIR"] = data;
+            psi.EnvironmentVariables["LARP_CACHE_DIR"] = Path.Combine(tmp, "cache");
+            p = Process.Start(psi);
+            p.OutputDataReceived += (s, e) => { }; p.ErrorDataReceived += (s, e) => { };
+            p.BeginOutputReadLine(); p.BeginErrorReadLine();
+
+            string found = null; long last = -1; int stable = 0;
+            var sw = Stopwatch.StartNew();
+            while (sw.Elapsed.TotalSeconds < 30 && !p.HasExited)
+            {
+                await Task.Delay(250);
+                var f = Directory.GetFiles(data, "settings.ini", SearchOption.AllDirectories).FirstOrDefault();
+                if (f == null) continue;
+                string text; try { text = File.ReadAllText(f); } catch { continue; }
+                if (!text.Contains("; Values:")) continue;
+                var len = new FileInfo(f).Length;
+                if (len == last) stable++; else { stable = 0; last = len; }
+                if (stable >= 4) { found = f; break; }
+            }
+            try { if (!p.HasExited) { p.Kill(); await Task.Run(() => p.WaitForExit(5000)); } } catch { }
+            if (found == null) return false;
+
+            // Meme sous-dossier que dans le temporaire (data\<id du jeu>\settings.ini).
+            var dest = Path.Combine(i.Dir, "data", found.Substring(data.Length).TrimStart('\\'));
+            var before = ReadPictureRaw(dest); // choix faits avant (prereglage ou a la main)
+            Directory.CreateDirectory(Path.GetDirectoryName(dest));
+            File.Copy(found, dest, true);
+            if (PresetIds.Contains(c.Preset)) ApplyGraphics(i, c, vendor);
+            if (before.Count > 0) WritePicture(dest, before);
+            return true;
+        }
+        catch { try { if (p != null && !p.HasExited) p.Kill(); } catch { } return false; }
+        finally
+        {
+            Preparing = false;
+            for (int n = 0; n < 10; n++) { try { if (Directory.Exists(tmp)) Directory.Delete(tmp, true); break; } catch { await Task.Delay(300); } }
         }
     }
 
