@@ -69,7 +69,7 @@ public static class Program
             try { Process.GetProcessById(oldPid).WaitForExit(15000); } catch { }
         }
         SelfUpdate.CleanupOld();
-        using var mutex = new Mutex(true, "Scarlett-Launcher-single-instance", out bool first);
+        using var mutex = new Mutex(true, "Scarlett-Launcher-" + Config.Dir.ToLowerInvariant().Replace('\\', '_').Replace(':', '_'), out bool first); // un par dossier : une copie portable ailleurs peut tourner en meme temps
         if (!first) { MessageBox.Show("Le launcher est déjà ouvert.", "Scarlett Launcher"); return; }
         var app = new Application();
         app.DispatcherUnhandledException += (s, e) => { MessageBox.Show(e.Exception.Message, "Scarlett Launcher : erreur"); e.Handled = true; };
