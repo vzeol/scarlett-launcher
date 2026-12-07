@@ -14,7 +14,81 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using Microsoft.Win32;
 
+[assembly: System.Reflection.AssemblyTitle("Scarlett Launcher")]
+[assembly: System.Reflection.AssemblyProduct("Scarlett Launcher")]
+[assembly: System.Reflection.AssemblyVersion(ScarlettLauncher.SelfUpdate.VersionText)]
+[assembly: System.Reflection.AssemblyFileVersion(ScarlettLauncher.SelfUpdate.VersionText)]
+
 namespace ScarlettLauncher;
+
+// Mise a jour du launcher lui-meme depuis les releases de son depot.
+public static class SelfUpdate
+{
+    // A changer a chaque release (tag GitHub "v" + cette valeur).
+    public const string VersionText = "1.0.0";
+    public const string Repo = "vzeol/scarlett-launcher";
+
+    public static Version Current => typeof(SelfUpdate).Assembly.GetName().Version;
+    public static string ExePath => Process.GetCurrentProcess().MainModule.FileName;
+    static string OldPath => Path.Combine(Path.GetDirectoryName(ExePath), Path.GetFileNameWithoutExtension(ExePath) + ".old.exe");
+
+    public class Info { public Version Version; public string Tag = "", Url = "", Sha256 = "", Notes = ""; public long Size; }
+
+    public static async Task<Info> Check()
+    {
+        using var http = Release.Http();
+        var json = await http.GetStringAsync($"https://api.github.com/repos/{Repo}/releases/latest");
+        var r = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(json);
+        var tag = r["tag_name"] as string ?? "";
+        if (!Version.TryParse(tag.TrimStart('v'), out var v)) return null;
+        var asset = (r["assets"] as System.Collections.ArrayList)?.Cast<Dictionary<string, object>>()
+            .FirstOrDefault(a => (a["name"] as string ?? "").EndsWith(".exe", StringComparison.OrdinalIgnoreCase));
+        if (asset == null) return null;
+        return new Info
+        {
+            Version = v, Tag = tag,
+            Url = asset["browser_download_url"] as string,
+            Size = Convert.ToInt64(asset["size"]),
+            Sha256 = ((asset.ContainsKey("digest") ? asset["digest"] as string : null) ?? "").Replace("sha256:", "").ToLowerInvariant(),
+            Notes = r["body"] as string ?? "",
+        };
+    }
+
+    public static bool IsNewer(Info i) => i != null && Normalize(i.Version) > Normalize(Current);
+    static Version Normalize(Version v) => new(v.Major, Math.Max(v.Minor, 0), Math.Max(v.Build, 0));
+
+    // Windows laisse renommer un exe en cours : l'ancien devient .old.exe, le nouveau prend sa place, puis on le relance.
+    public static async Task DownloadAndSwap(Info i)
+    {
+        var exe = ExePath;
+        var tmp = exe + ".new";
+        using (var http = Release.Http())
+        {
+            var bytes = await http.GetByteArrayAsync(i.Url);
+            if (i.Sha256 != "")
+            {
+                using var sha = SHA256.Create();
+                var got = BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
+                if (got != i.Sha256) throw new Exception("L'empreinte du nouveau launcher ne correspond pas à celle publiée : mise à jour annulée.");
+            }
+            File.WriteAllBytes(tmp, bytes);
+        }
+        if (File.Exists(OldPath)) File.Delete(OldPath);
+        File.Move(exe, OldPath);
+        try { File.Move(tmp, exe); }
+        catch { File.Move(OldPath, exe); throw; }
+        Process.Start(new ProcessStartInfo(exe, "--after-update " + Process.GetCurrentProcess().Id) { WorkingDirectory = Path.GetDirectoryName(exe), UseShellExecute = true });
+    }
+
+    // Au demarrage : supprime l'ancien exe laisse par une mise a jour.
+    public static void CleanupOld()
+    {
+        for (int n = 0; n < 10 && File.Exists(OldPath); n++)
+        {
+            try { File.Delete(OldPath); } catch { System.Threading.Thread.Sleep(300); }
+        }
+    }
+}
 
 public class Config
 {

@@ -16,6 +16,7 @@ Une seule fenêtre : **Jouer**, **mises à jour** de larp, **réglages**. Aucun 
 - **Options de larp** : manette seule, icônes PlayStation / Xbox, vibrations des gâchettes DualSense, un cœur par processeur console, compilation des shaders, écrites dans un bloc de `bin\launch.ps1` (l'original est sauvegardé).
 - **Aucun chemin en dur** : on sélectionne l'exécutable du jeu ; la config (`launcher.json`) reste à côté de l'exe, en chemins relatifs.
 - Mettre ses saves de côté pour recommencer une partie (déplacées, jamais supprimées).
+- **Se met à jour tout seul** depuis les releases de ce dépôt (empreinte SHA-256 vérifiée) : un clic, il se ferme et se rouvre. Sans fenêtre : `"Scarlett Launcher.exe" --update-now`.
 
 ## Compiler
 
@@ -28,6 +29,14 @@ build.cmd
 Produit `Scarlett Launcher.exe`, un seul fichier. `make-icon.ps1` redessine `scarlett.ico`.
 
 Vérifier l'interface sans l'afficher : `"Scarlett Launcher.exe" --capture <dossier>` enregistre chaque page en PNG.
+
+## Publier une version
+
+1. Changer `VersionText` dans `Core.cs` (par exemple `1.0.1`).
+2. `build.cmd`
+3. `gh release create v1.0.1 "Scarlett Launcher.exe" --notes "…"`
+
+Les launchers installés proposent la mise à jour au prochain démarrage.
 
 ## Installation
 

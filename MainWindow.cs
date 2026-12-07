@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -48,6 +49,19 @@ public static class Program
             a.Run(w);
             return;
         }
+        // Mise a jour sans fenetre : "--update-now" (verifie, telecharge, remplace, relance).
+        if (args.Length == 1 && args[0] == "--update-now")
+        {
+            var info = SelfUpdate.Check().GetAwaiter().GetResult();
+            if (SelfUpdate.IsNewer(info)) SelfUpdate.DownloadAndSwap(info).GetAwaiter().GetResult();
+            return;
+        }
+        // Apres une mise a jour : attendre que l ancien launcher soit ferme, puis supprimer son exe.
+        if (args.Length == 2 && args[0] == "--after-update" && int.TryParse(args[1], out var oldPid))
+        {
+            try { Process.GetProcessById(oldPid).WaitForExit(15000); } catch { }
+        }
+        SelfUpdate.CleanupOld();
         using var mutex = new Mutex(true, "Scarlett-Launcher-single-instance", out bool first);
         if (!first) { MessageBox.Show("Le launcher est déjà ouvert.", "Scarlett Launcher"); return; }
         var app = new Application();
@@ -151,6 +165,7 @@ public class MainWin : Window
       </StackPanel>
       <Grid Grid.Row='1'>
         <Button x:Name='LogsBtn' Style='{StaticResource Link}' HorizontalAlignment='Left' Content='Ouvrir les logs'/>
+        <Button x:Name='SelfBtn' Style='{StaticResource Link}' HorizontalAlignment='Center' FontSize='12'/>
         <Button x:Name='SetBtn' Style='{StaticResource Link}' HorizontalAlignment='Right' Content='Réglages ⚙'/>
       </Grid>
     </Grid>
@@ -199,6 +214,59 @@ public class MainWin : Window
     readonly Dictionary<string, CheckBox> switches = new();
     TextBlock gameLine, gameCheck, rootLine, presetDesc, gpuLine, gameNote;
     StackPanel launcherPanel, gamePanel, f10Panel;
+    TextBlock selfLine;
+    Button selfAction;
+    SelfUpdate.Info selfInfo;
+    string selfError;
+    bool selfBusy;
+
+    // ---------------- Mise a jour du launcher lui-meme
+    static string V(Version v) => $"{v.Major}.{v.Minor}.{Math.Max(v.Build, 0)}";
+
+    async Task CheckSelf()
+    {
+        selfError = null;
+        try { selfInfo = await SelfUpdate.Check(); if (selfInfo == null) selfError = "aucune version publiée"; }
+        catch { selfError = "dépôt injoignable"; }
+        RefreshSelf();
+    }
+
+    void RefreshSelf()
+    {
+        var home = F<Button>("SelfBtn");
+        bool upd = SelfUpdate.IsNewer(selfInfo);
+        var orange = new SolidColorBrush(Color.FromRgb(0xFF, 0xB4, 0x54));
+        home.Content = selfBusy ? "Mise à jour du launcher…" : upd ? $"↑ Launcher {selfInfo.Tag} disponible" : $"Launcher v{V(SelfUpdate.Current)}";
+        home.Foreground = upd || selfBusy ? orange : new SolidColorBrush(Color.FromRgb(0x6E, 0x67, 0x7C));
+        home.IsHitTestVisible = upd && !selfBusy;
+        if (selfLine == null) return;
+        selfLine.Text = $"Version {V(SelfUpdate.Current)}  ·  " + (selfError != null ? selfError : upd ? $"{selfInfo.Tag} disponible" : selfInfo == null ? "vérification…" : "à jour");
+        selfLine.Foreground = upd ? orange : new SolidColorBrush(Color.FromRgb(0xED, 0xE8, 0xF5));
+        selfAction.Content = selfBusy ? "Téléchargement…" : upd ? "Mettre à jour" : "Vérifier";
+        selfAction.IsEnabled = !selfBusy;
+    }
+
+    async Task OnSelfUpdate()
+    {
+        if (selfBusy) return;
+        if (!SelfUpdate.IsNewer(selfInfo)) { selfLine.Text = "Vérification…"; await CheckSelf(); if (!SelfUpdate.IsNewer(selfInfo)) return; }
+        var notes = Regex.Replace(selfInfo.Notes ?? "", @"\r", "").Trim();
+        if (notes.Length > 600) notes = notes.Substring(0, 600) + "…";
+        var ok = MessageBox.Show($"Mettre à jour le launcher en {selfInfo.Tag} ?\n\n{notes}\n\nIl se fermera et se rouvrira tout seul. Le jeu, s'il tourne, n'est pas touché.",
+            "Scarlett Launcher", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (ok != MessageBoxResult.Yes) return;
+        selfBusy = true; RefreshSelf();
+        try
+        {
+            await SelfUpdate.DownloadAndSwap(selfInfo);
+            Application.Current.Shutdown();
+        }
+        catch (Exception ex)
+        {
+            selfBusy = false; selfError = "échec : " + ex.Message; RefreshSelf();
+            MessageBox.Show(ex.Message, "Scarlett Launcher : mise à jour impossible");
+        }
+    }
     Panel Target;
     StackPanel versionList;
 
@@ -251,11 +319,13 @@ public class MainWin : Window
         cfg.Save();
 
         BuildSettings();
+        RefreshSelf();
         RefreshAll();
         var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         timer.Tick += (s, e) => Tick();
         timer.Start();
-        Loaded += async (s, e) => await CheckUpdates();
+        F<Button>("SelfBtn").Click += async (s, e) => await OnSelfUpdate();
+        Loaded += async (s, e) => { await CheckSelf(); await CheckUpdates(); };
     }
 
     void LoadInstalls()
@@ -607,6 +677,18 @@ public class MainWin : Window
         Row("cores", "Un cœur par processeur console", "Plus d'images par seconde sur les processeurs à beaucoup de cœurs", v => { cfg.CoresTitle = v; cfg.Save(); });
         Row("fast", "Compilation rapide des shaders", $"Utilise {Math.Max(8, Environment.ProcessorCount * 3 / 4)} threads au lieu de 8", v => { cfg.FastCompile = v; cfg.Save(); });
         Row("wait", "Moins d'à-coups pendant la compilation", "Le jeu attend un peu un shader au lieu de sauter l'image", v => { cfg.PipelineWait = v; cfg.Save(); });
+
+        Section("LAUNCHER");
+        var sg = new Grid { Margin = new Thickness(0, 0, 0, 4) };
+        sg.ColumnDefinitions.Add(new ColumnDefinition());
+        sg.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        selfLine = new TextBlock { FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+        selfAction = new Button { Style = (Style)root.FindResource("Btn"), Margin = new Thickness(10, 0, 0, 0) };
+        selfAction.Click += async (s, e) => await OnSelfUpdate();
+        Grid.SetColumn(selfAction, 1);
+        sg.Children.Add(selfLine); sg.Children.Add(selfAction);
+        panel.Children.Add(sg);
+        Muted("Mises à jour du launcher depuis github.com/" + SelfUpdate.Repo + ".", panel, 2);
 
         Section("SAUVEGARDES");
         var saves = new Button { Content = "Mettre mes saves de côté (repartir de zéro)", Style = (Style)root.FindResource("Btn"), HorizontalAlignment = HorizontalAlignment.Left };
