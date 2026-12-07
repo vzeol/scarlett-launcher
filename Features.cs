@@ -99,7 +99,7 @@ public partial class MainWin
         Step(p, 5, "Raccourci sur le bureau", HasShortcut ? "Le launcher s'ouvre depuis ton bureau." : "Pour ouvrir le launcher sans aller le chercher dans ses dossiers.",
             HasShortcut, HasShortcut ? null : "Créer le raccourci", () => { SetShortcut(true); RefreshSetup(); });
 
-        var go = new Button { Content = "C'est prêt : aller jouer", Style = (Style)root.FindResource("Btn"), Foreground = Brushes.White, Padding = new Thickness(26, 12, 26, 12), FontSize = 15, Margin = new Thickness(0, 22, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, IsEnabled = gameErr == null && cur != null };
+        var go = new Button { Content = "Terminer : aller à l'accueil  →", Style = (Style)root.FindResource("Btn"), Foreground = Brushes.White, Padding = new Thickness(26, 12, 26, 12), FontSize = 15, Margin = new Thickness(0, 22, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, IsEnabled = gameErr == null && cur != null };
         go.Background = new SolidColorBrush(Color.FromRgb(0xFF, 0x4F, 0x8B));
         go.Click += (s, e) => { Show("Home"); RefreshAll(); };
         p.Children.Add(go);

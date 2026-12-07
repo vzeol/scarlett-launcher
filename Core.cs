@@ -25,7 +25,7 @@ namespace ScarlettLauncher;
 public static class SelfUpdate
 {
     // A changer a chaque release (tag GitHub "v" + cette valeur).
-    public const string VersionText = "1.2.1";
+    public const string VersionText = "1.2.2";
     public const string Repo = "vzeol/scarlett-launcher";
 
     public static Version Current => typeof(SelfUpdate).Assembly.GetName().Version;
@@ -194,7 +194,7 @@ public class Install
     public string Flavor = "";   // amd | nvidia
     public DateTime LastPlayed;
 
-    public string Label => Tag == "" ? Folder : $"{Folder}  ·  {Tag}{(Flavor == "amd" ? "" : Flavor == "nvidia" ? " (NVIDIA)" : "")}";
+    public string Label => Tag == "" || Folder.IndexOf(Tag, StringComparison.OrdinalIgnoreCase) >= 0 ? Folder : $"{Folder}  ·  {Tag}{(Flavor == "amd" ? "" : Flavor == "nvidia" ? " (NVIDIA)" : "")}";
     public string DataDir => Path.Combine(Dir, "data", "7952987A");
     public string SettingsIni => Path.Combine(DataDir, "settings.ini");
     public string LaunchPs1 => Path.Combine(Dir, "bin", "launch.ps1");
