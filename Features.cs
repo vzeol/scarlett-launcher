@@ -95,6 +95,9 @@ public partial class MainWin
         }
         card.Children.Add(w);
 
+        Step(p, 5, "Raccourci sur le bureau", HasShortcut ? "Le launcher s'ouvre depuis ton bureau." : "Pour ouvrir le launcher sans aller le chercher dans ses dossiers.",
+            HasShortcut, HasShortcut ? null : "Créer le raccourci", () => { SetShortcut(true); RefreshSetup(); });
+
         var go = new Button { Content = "C'est prêt : aller jouer", Style = (Style)root.FindResource("Btn"), Foreground = Brushes.White, Padding = new Thickness(26, 12, 26, 12), FontSize = 15, Margin = new Thickness(0, 22, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, IsEnabled = gameErr == null && cur != null };
         go.Background = new SolidColorBrush(Color.FromRgb(0xFF, 0x4F, 0x8B));
         go.Click += (s, e) => { Show("Home"); RefreshAll(); };
@@ -386,10 +389,10 @@ public partial class MainWin
         Section("OUTILS");
         var t = new WrapPanel();
         panel.Children.Add(t);
-        SmallBtn("Créer un raccourci sur le bureau", CreateShortcut, t);
         SmallBtn("Relancer l'assistant de configuration", () => { Show("Setup"); RefreshSetup(); }, t);
         nvBtn = SmallBtn("Corriger les crashs « Device Lost » (NVIDIA)", NvProfile, t);
-        Row("autoupd", "Installer tout seul les mises à jour du launcher", "Au démarrage, jamais pendant une partie", v => { cfg.AutoUpdateLauncher = v; cfg.Save(); });
+        Row("shortcut", "Raccourci sur le bureau", "Pour ouvrir le launcher sans aller le chercher. Suit le launcher si tu déplaces son dossier", v => { if (!SetShortcut(v)) RefreshExtras(); });
+        Row("autoupd","Installer tout seul les mises à jour du launcher", "Au démarrage, jamais pendant une partie", v => { cfg.AutoUpdateLauncher = v; cfg.Save(); });
     }
 
     Button nvBtn;
@@ -400,6 +403,7 @@ public partial class MainWin
         syncing = true;
         switches["autobackup"].IsChecked = cfg.AutoBackup;
         switches["autoupd"].IsChecked = cfg.AutoUpdateLauncher;
+        switches["shortcut"].IsChecked = HasShortcut;
         syncing = false;
         nvBtn.Visibility = Vendor == "nvidia" ? Visibility.Visible : Visibility.Collapsed;
 
@@ -479,18 +483,52 @@ public partial class MainWin
         RefreshAll();
     }
 
-    void CreateShortcut()
+    // ---------------- Raccourci bureau (le launcher reste portable : rien d'autre n'est ecrit hors de son dossier)
+    static string ShortcutPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Scarlett Launcher.lnk");
+    static bool HasShortcut => File.Exists(ShortcutPath);
+
+    static object OpenLnk(string lnk, out Type lt)
     {
-        var exe = SelfUpdate.ExePath;
-        var lnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), Path.GetFileNameWithoutExtension(exe) + ".lnk");
         var t = Type.GetTypeFromProgID("WScript.Shell");
         var sh = Activator.CreateInstance(t);
         var l = t.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, sh, new object[] { lnk });
-        var lt = l.GetType();
+        lt = l.GetType();
+        return l;
+    }
+
+    static void WriteShortcut()
+    {
+        var exe = SelfUpdate.ExePath;
+        var l = OpenLnk(ShortcutPath, out var lt);
         lt.InvokeMember("TargetPath", BindingFlags.SetProperty, null, l, new object[] { exe });
         lt.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, l, new object[] { Path.GetDirectoryName(exe) });
+        lt.InvokeMember("IconLocation", BindingFlags.SetProperty, null, l, new object[] { exe + ",0" });
+        lt.InvokeMember("Description", BindingFlags.SetProperty, null, l, new object[] { "Scarlett Launcher" });
         lt.InvokeMember("Save", BindingFlags.InvokeMethod, null, l, null);
-        MessageBox.Show("Raccourci créé sur le bureau.", "Scarlett Launcher");
+    }
+
+    // Si le dossier du launcher a ete deplace, le raccourci existant est repointe vers le nouvel emplacement.
+    static void FixShortcut()
+    {
+        try
+        {
+            if (Program.Capturing || !HasShortcut) return;
+            var l = OpenLnk(ShortcutPath, out var lt);
+            var target = lt.InvokeMember("TargetPath", BindingFlags.GetProperty, null, l, null) as string ?? "";
+            if (!string.Equals(target, SelfUpdate.ExePath, StringComparison.OrdinalIgnoreCase) && !File.Exists(target)) WriteShortcut();
+        }
+        catch { }
+    }
+
+    bool SetShortcut(bool on)
+    {
+        try
+        {
+            if (on) WriteShortcut();
+            else if (HasShortcut) File.Delete(ShortcutPath);
+            return true;
+        }
+        catch (Exception ex) { MessageBox.Show("Impossible de modifier le raccourci : " + ex.Message, "Scarlett Launcher"); return false; }
     }
 
     void NvProfile()

@@ -349,6 +349,7 @@ public partial class MainWin : Window
         if (cur != null) Ops.ReadGraphicsInto(cur, cfg);
         cfg.Save();
         InitWindow();
+        FixShortcut();
 
         BuildSettings();
         BuildExtras();
