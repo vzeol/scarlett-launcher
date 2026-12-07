@@ -1,0 +1,881 @@
+// Fenetre du launcher : accueil, mise a jour, reglages.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Markup;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+
+namespace ScarlettLauncher;
+
+public static class Program
+{
+    [STAThread]
+    public static void Main(string[] args)
+    {
+        // Mode verification : --capture <dossier> enregistre chaque page en PNG puis quitte.
+        if (args.Length == 2 && args[0] == "--capture")
+        {
+            var a = new Application();
+            var w = new MainWin { ShowActivated = false, Left = -4000 };
+            w.ContentRendered += async (s, e) =>
+            {
+                await Task.Delay(2500);
+                foreach (var page in new[] { "Home", "Upd", "Set" })
+                {
+                    w.ShowPage(page);
+                    await Task.Delay(300);
+                    if (page == "Set") w.SizeToContentForCapture();
+                    await Task.Delay(300);
+                    w.Capture(Path.Combine(args[1], page + ".png"));
+                }
+                w.ShowTab("launcher");
+                await Task.Delay(300);
+                w.SizeToContentForCapture();
+                await Task.Delay(300);
+                w.Capture(Path.Combine(args[1], "SetLauncher.png"));
+                a.Shutdown();
+            };
+            a.Run(w);
+            return;
+        }
+        using var mutex = new Mutex(true, "Scarlett-Launcher-single-instance", out bool first);
+        if (!first) { MessageBox.Show("Le launcher est déjà ouvert.", "Scarlett Launcher"); return; }
+        var app = new Application();
+        app.DispatcherUnhandledException += (s, e) => { MessageBox.Show(e.Exception.Message, "Scarlett Launcher : erreur"); e.Handled = true; };
+        app.Run(new MainWin());
+    }
+}
+
+public class MainWin : Window
+{
+    const string Xaml = @"
+<Border xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'
+        Background='#15121B' BorderBrush='#2E2838' BorderThickness='1' CornerRadius='0'>
+  <Border.Resources>
+    <SolidColorBrush x:Key='Pink' Color='#FF4F8B'/>
+    <Style x:Key='Pill' TargetType='RadioButton'>
+      <Setter Property='Foreground' Value='#C9C2D6'/><Setter Property='Margin' Value='0,0,6,6'/>
+      <Setter Property='Cursor' Value='Hand'/><Setter Property='FontSize' Value='13'/>
+      <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='RadioButton'>
+        <Border x:Name='b' CornerRadius='8' Padding='12,6' Background='#211C2B' BorderBrush='#352E42' BorderThickness='1'><ContentPresenter/></Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property='IsMouseOver' Value='True'><Setter TargetName='b' Property='BorderBrush' Value='#5E5370'/></Trigger>
+          <Trigger Property='IsChecked' Value='True'><Setter TargetName='b' Property='Background' Value='#3A1E33'/><Setter TargetName='b' Property='BorderBrush' Value='#FF4F8B'/><Setter Property='Foreground' Value='White'/></Trigger>
+          <Trigger Property='IsEnabled' Value='False'><Setter TargetName='b' Property='Opacity' Value='0.45'/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style x:Key='Switch' TargetType='CheckBox'>
+      <Setter Property='Cursor' Value='Hand'/><Setter Property='VerticalAlignment' Value='Center'/>
+      <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='CheckBox'>
+        <Grid Width='40' Height='22'>
+          <Border x:Name='t' CornerRadius='11' Background='#3A3346'/>
+          <Ellipse x:Name='k' Width='16' Height='16' Fill='White' HorizontalAlignment='Left' Margin='3,0,0,0'/>
+        </Grid>
+        <ControlTemplate.Triggers>
+          <Trigger Property='IsChecked' Value='True'><Setter TargetName='t' Property='Background' Value='#FF4F8B'/><Setter TargetName='k' Property='HorizontalAlignment' Value='Right'/><Setter TargetName='k' Property='Margin' Value='0,0,3,0'/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style x:Key='Btn' TargetType='Button'>
+      <Setter Property='Foreground' Value='#EDE8F5'/><Setter Property='Background' Value='#2A2436'/><Setter Property='Cursor' Value='Hand'/>
+      <Setter Property='FontSize' Value='13'/><Setter Property='Padding' Value='14,7'/>
+      <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Button'>
+        <Border x:Name='b' CornerRadius='9' Background='{TemplateBinding Background}' Padding='{TemplateBinding Padding}'>
+          <ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/></Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property='IsMouseOver' Value='True'><Setter TargetName='b' Property='Opacity' Value='0.85'/></Trigger>
+          <Trigger Property='IsPressed' Value='True'><Setter TargetName='b' Property='Opacity' Value='0.7'/></Trigger>
+          <Trigger Property='IsEnabled' Value='False'><Setter TargetName='b' Property='Opacity' Value='0.4'/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style x:Key='Link' TargetType='Button'>
+      <Setter Property='Foreground' Value='#9A93A8'/><Setter Property='Cursor' Value='Hand'/><Setter Property='FontSize' Value='13'/>
+      <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Button'>
+        <ContentPresenter x:Name='c'/>
+        <ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter Property='Foreground' Value='#FFFFFF'/></Trigger></ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style TargetType='ScrollBar'>
+      <Setter Property='Width' Value='6'/>
+      <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ScrollBar'>
+        <Track x:Name='PART_Track' IsDirectionReversed='True'><Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType='Thumb'>
+          <Border CornerRadius='3' Background='#4A4358'/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb></Track>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style TargetType='TextBlock'><Setter Property='Foreground' Value='#EDE8F5'/><Setter Property='TextWrapping' Value='Wrap'/></Style>
+  </Border.Resources>
+  <Grid>
+    <Grid.RowDefinitions><RowDefinition Height='40'/><RowDefinition Height='*'/></Grid.RowDefinitions>
+
+    <Grid x:Name='TitleBar' Background='#110E16'>
+      <StackPanel Orientation='Horizontal' VerticalAlignment='Center' Margin='14,0,0,0'>
+        <Image x:Name='TitleIcon' Width='18' Height='18' Margin='0,0,8,0'/>
+        <TextBlock Text='Scarlett Launcher' Foreground='#9A93A8' FontSize='13'/>
+      </StackPanel>
+      <StackPanel Orientation='Horizontal' HorizontalAlignment='Right'>
+        <Button x:Name='MinBtn' Style='{StaticResource Link}' Width='44' FontSize='15' Content='–'/>
+        <Button x:Name='CloseBtn' Style='{StaticResource Link}' Width='44' FontSize='15' Content='✕'/>
+      </StackPanel>
+    </Grid>
+
+    <!-- Accueil -->
+    <Grid x:Name='Home' Grid.Row='1' Margin='28,10,28,20'>
+      <Grid.RowDefinitions><RowDefinition Height='*'/><RowDefinition Height='Auto'/></Grid.RowDefinitions>
+      <StackPanel VerticalAlignment='Center'>
+        <TextBlock Text='SCARLETT' FontSize='64' FontWeight='Black' HorizontalAlignment='Center' TextWrapping='NoWrap' TextOptions.TextFormattingMode='Ideal'>
+          <TextBlock.Foreground><LinearGradientBrush StartPoint='0,0' EndPoint='1,1'>
+            <GradientStop Color='#FF4F8B' Offset='0'/><GradientStop Color='#FF9E3D' Offset='1'/></LinearGradientBrush></TextBlock.Foreground>
+        </TextBlock>
+        <TextBlock x:Name='SubLine' Foreground='#9A93A8' FontSize='13' HorizontalAlignment='Center' TextAlignment='Center' Margin='0,0,0,18'/>
+        <StackPanel Orientation='Horizontal' HorizontalAlignment='Center' Margin='0,0,0,26'>
+          <Border CornerRadius='8' Background='#221D2C' Padding='12,5' Margin='0,0,8,0'><TextBlock x:Name='VerPill' Foreground='#C9C2D6' FontSize='12'/></Border>
+          <Button x:Name='UpdPill' Style='{StaticResource Btn}' Padding='12,5' FontSize='12' Background='#2A2436'/>
+        </StackPanel>
+        <Button x:Name='PlayBtn' Style='{StaticResource Btn}' Width='280' Height='62' FontSize='20' FontWeight='SemiBold' Foreground='White'>
+          <Button.Background><LinearGradientBrush StartPoint='0,0' EndPoint='1,0'>
+            <GradientStop Color='#FF4F8B' Offset='0'/><GradientStop Color='#FF7A5C' Offset='1'/></LinearGradientBrush></Button.Background>
+        </Button>
+        <TextBlock x:Name='Status' Foreground='#9A93A8' FontSize='13' HorizontalAlignment='Center' TextAlignment='Center' Margin='0,14,0,0' MaxWidth='440'/>
+      </StackPanel>
+      <Grid Grid.Row='1'>
+        <Button x:Name='LogsBtn' Style='{StaticResource Link}' HorizontalAlignment='Left' Content='Ouvrir les logs'/>
+        <Button x:Name='SetBtn' Style='{StaticResource Link}' HorizontalAlignment='Right' Content='Réglages ⚙'/>
+      </Grid>
+    </Grid>
+
+    <!-- Mise a jour -->
+    <Grid x:Name='Upd' Grid.Row='1' Margin='28,14,28,20' Visibility='Collapsed'>
+      <Grid.RowDefinitions><RowDefinition Height='Auto'/><RowDefinition Height='*'/><RowDefinition Height='Auto'/></Grid.RowDefinitions>
+      <StackPanel>
+        <Button x:Name='UpdBack' Style='{StaticResource Link}' HorizontalAlignment='Left' Content='← Retour' Margin='0,0,0,14'/>
+        <TextBlock x:Name='UpdTitle' FontSize='20' FontWeight='SemiBold'/>
+        <TextBlock x:Name='UpdSub' Foreground='#9A93A8' FontSize='12' Margin='0,4,0,12'/>
+      </StackPanel>
+      <Border Grid.Row='1' Background='#1D1926' CornerRadius='10' Padding='14,10'>
+        <ScrollViewer VerticalScrollBarVisibility='Auto'><TextBlock x:Name='UpdNotes' FontSize='12.5' Foreground='#C9C2D6' LineHeight='20'/></ScrollViewer>
+      </Border>
+      <StackPanel Grid.Row='2' Margin='0,12,0,0'>
+        <TextBlock x:Name='UpdWarn' Foreground='#FFB454' FontSize='12.5' Margin='0,0,0,10'/>
+        <ProgressBar x:Name='UpdBar' Height='6' Background='#2A2436' Foreground='#FF4F8B' BorderThickness='0' Maximum='100'/>
+        <TextBlock x:Name='UpdStatus' Foreground='#9A93A8' FontSize='12.5' Margin='0,6,0,12'/>
+        <Button x:Name='UpdInstall' Style='{StaticResource Btn}' HorizontalAlignment='Right' Background='#FF4F8B' Foreground='White' Padding='22,9' Content='Installer'/>
+      </StackPanel>
+    </Grid>
+
+    <!-- Reglages -->
+    <ScrollViewer x:Name='Set' Grid.Row='1' Visibility='Collapsed' VerticalScrollBarVisibility='Auto' Padding='28,14,22,20'>
+      <StackPanel x:Name='SetPanel'>
+        <Button x:Name='SetBack' Style='{StaticResource Link}' HorizontalAlignment='Left' Content='← Retour' Margin='0,0,0,6'/>
+      </StackPanel>
+    </ScrollViewer>
+  </Grid>
+</Border>";
+
+    readonly FrameworkElement root;
+    T F<T>(string n) where T : class => root.FindName(n) as T;
+
+    Config cfg;
+    GpuInfo gpu;
+    List<Install> installs = new();
+    Install cur;
+    Release latest;
+    string latestError;
+    Process gameProc;
+    bool busy, syncing, wasRunning;
+    Ops.LogState log = new();
+    readonly Dictionary<string, List<RadioButton>> groups = new();
+    readonly Dictionary<string, CheckBox> switches = new();
+    TextBlock gameLine, gameCheck, rootLine, presetDesc, gpuLine, gameNote;
+    StackPanel launcherPanel, gamePanel, f10Panel;
+    Panel Target;
+    StackPanel versionList;
+
+    string Vendor => cfg.Gpu == "auto" ? gpu.Vendor : cfg.Gpu;
+    string UpscalerName => Vendor == "nvidia" ? "DLSS" : "FSR";
+    string Root => Config.Abs(cfg.VersionsRoot);
+    bool Running => Ops.Larps().Length > 0 || (gameProc != null && !gameProc.HasExited);
+
+    public MainWin()
+    {
+        Title = "Scarlett Launcher";
+        Width = 560; Height = 720;
+        WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.CanMinimize;
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        Background = Brushes.Transparent;
+        FontFamily = new FontFamily("Segoe UI");
+        TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
+        root = (FrameworkElement)XamlReader.Parse(Xaml);
+        Content = root;
+        try
+        {
+            using var ico = System.Drawing.Icon.ExtractAssociatedIcon(Process.GetCurrentProcess().MainModule.FileName);
+            var src = Imaging.CreateBitmapSourceFromHIcon(ico.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+            Icon = src; F<Image>("TitleIcon").Source = src;
+        }
+        catch { }
+
+        F<Grid>("TitleBar").MouseLeftButtonDown += (s, e) => DragMove();
+        F<Button>("MinBtn").Click += (s, e) => WindowState = WindowState.Minimized;
+        F<Button>("CloseBtn").Click += (s, e) => Close();
+        F<Button>("SetBtn").Click += (s, e) => Show("Set");
+        F<Button>("SetBack").Click += (s, e) => { Show("Home"); RefreshHome(); };
+        F<Button>("UpdBack").Click += (s, e) => Show("Home");
+        F<Button>("LogsBtn").Click += (s, e) => { if (cur != null) { Directory.CreateDirectory(cur.LogsDir); Process.Start("explorer.exe", $"\"{cur.LogsDir}\""); } };
+        F<Button>("PlayBtn").Click += async (s, e) => await OnPlay();
+        F<Button>("UpdPill").Click += (s, e) => OnUpdPill();
+        F<Button>("UpdInstall").Click += async (s, e) => await OnInstall();
+
+        cfg = Config.Load();
+        gpu = GpuInfo.Detect();
+        LoadInstalls();
+        if (cur != null && !cfg.Imported) { Ops.ImportFrom(cur, cfg); cfg.Imported = true; }
+        if (Ops.CheckGame(cfg.GameExe) != null)
+            foreach (var i in installs.Prepend(cur).Where(i => i != null))
+            {
+                var g = Ops.GameDirOf(i);
+                if (g != null && Ops.CheckGame(g) == null) { cfg.GameExe = g; break; }
+            }
+        if (cur != null) Ops.ReadGraphicsInto(cur, cfg);
+        cfg.Save();
+
+        BuildSettings();
+        RefreshAll();
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        timer.Tick += (s, e) => Tick();
+        timer.Start();
+        Loaded += async (s, e) => await CheckUpdates();
+    }
+
+    void LoadInstalls()
+    {
+        installs = Install.Scan(Root);
+        cur = installs.FirstOrDefault(i => i.Folder == cfg.Current) ?? installs.FirstOrDefault();
+        cfg.Current = cur?.Folder ?? "";
+    }
+
+    public void ShowTab(string id)
+    {
+        SetPills("tab", id);
+        gamePanel.Visibility = id == "game" ? Visibility.Visible : Visibility.Collapsed;
+        launcherPanel.Visibility = id == "launcher" ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    public void ShowPage(string page) { if (page == "Upd") FillUpdatePage(); Show(page); }
+
+    public void SizeToContentForCapture()
+    {
+        var sv = F<ScrollViewer>("Set");
+        Height = 40 + F<StackPanel>("SetPanel").ActualHeight + 40;
+        sv.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
+        UpdateLayout();
+    }
+
+    public void Capture(string path)
+    {
+        UpdateLayout();
+        var rtb = new RenderTargetBitmap((int)root.ActualWidth, (int)root.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+        rtb.Render(root);
+        var enc = new PngBitmapEncoder();
+        enc.Frames.Add(BitmapFrame.Create(rtb));
+        using var f = File.Create(path);
+        enc.Save(f);
+    }
+
+    void Show(string page)
+    {
+        foreach (var p in new[] { "Home", "Upd", "Set" }) F<FrameworkElement>(p).Visibility = p == page ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    // ---------------- Accueil
+    void RefreshAll() { RefreshHome(); RefreshSettings(); RebuildGame(); }
+
+    void RefreshHome()
+    {
+        var console = cfg.SeriesS ? "Xbox Series S" : "Xbox Series X";
+        F<TextBlock>("SubLine").Text = $"{gpu.Name}  ·  {console}  ·  {PresetLabel(cfg.Preset)}";
+        F<TextBlock>("VerPill").Text = cur == null ? "Aucune version installée" : cur.Label;
+        RefreshUpdPill();
+        RefreshPlay();
+    }
+
+    void RefreshPlay()
+    {
+        var play = F<Button>("PlayBtn");
+        var st = F<TextBlock>("Status");
+        st.Foreground = new SolidColorBrush(Color.FromRgb(0x9A, 0x93, 0xA8));
+        if (busy) { play.Content = "Installation…"; play.IsEnabled = false; return; }
+        play.IsEnabled = true;
+        if (Running)
+        {
+            play.Content = "■  Fermer le jeu";
+            if (cur != null) Ops.ReadLog(cur, log);
+            st.Text = (log.Ready ? "En jeu" : "Démarrage, préparation des shaders… (long au premier lancement après une mise à jour)")
+                      + (log.Pad != null ? $"  ·  manette : {log.Pad}" : "");
+            return;
+        }
+        if (cur == null) { play.Content = "Installer larp"; st.Text = "Aucune version de larp trouvée dans " + Root; return; }
+        var err = Ops.CheckGame(cfg.GameExe);
+        if (err != null) { play.Content = "Choisir le jeu"; st.Text = err; st.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x6B)); return; }
+        play.Content = "▶  Jouer";
+        var warn = Vendor != "" && cur.Flavor != Vendor && Vendor != "intel" ? $"  ·  attention : version faite pour {(cur.Flavor == "amd" ? "AMD" : "NVIDIA")}" : "";
+        st.Text = "Prêt  ·  jeu trouvé" + warn;
+    }
+
+    void Tick()
+    {
+        bool r = Running;
+        if (r || r != wasRunning) RefreshPlay();
+        if (r != wasRunning) { wasRunning = r; RefreshSettings(); RebuildGame(); }
+    }
+
+    async Task OnPlay()
+    {
+        if (Running)
+        {
+            F<Button>("PlayBtn").IsEnabled = false;
+            F<TextBlock>("Status").Text = "Fermeture du jeu…";
+            await Ops.CloseGame();
+            RefreshPlay();
+            return;
+        }
+        if (cur == null) { Show("Upd"); await CheckUpdates(); return; }
+        if (Ops.CheckGame(cfg.GameExe) != null) { PickGame(); return; }
+        if (Vendor != "" && Vendor != "intel" && cur.Flavor != Vendor)
+        {
+            var ok = MessageBox.Show($"Cette version est faite pour les cartes {(cur.Flavor == "amd" ? "AMD" : "NVIDIA")}, mais ta carte est {gpu.Name}.\n\nLancer quand même ?",
+                "Scarlett Launcher", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+            if (ok != MessageBoxResult.Yes) return;
+        }
+        try
+        {
+            Ops.WriteGameDir(cur, cfg.GameExe);
+            Ops.WriteEnvBlock(cur, cfg);
+            Ops.ApplyGraphics(cur, cfg, Vendor);
+            log = new Ops.LogState();
+            gameProc = Ops.Launch(cur, cfg.SeriesS);
+            F<TextBlock>("Status").Text = "Lancement…";
+            F<Button>("PlayBtn").Content = "■  Fermer le jeu";
+        }
+        catch (Exception ex) { Error(ex.Message); }
+    }
+
+    void Error(string msg)
+    {
+        var st = F<TextBlock>("Status");
+        st.Text = msg;
+        st.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x6B));
+    }
+
+    // ---------------- Mises a jour
+    async Task CheckUpdates()
+    {
+        latest = null; latestError = null;
+        RefreshUpdPill("Recherche de mise à jour…");
+        if (Vendor != "amd" && Vendor != "nvidia") { latestError = "Carte non prise en charge officiellement (ni AMD ni NVIDIA)."; RefreshUpdPill(); return; }
+        try { latest = await Release.Latest(Vendor); if (latest == null) latestError = "Aucune version trouvée sur le dépôt."; }
+        catch { latestError = "Pas de connexion au dépôt GitHub."; }
+        RefreshUpdPill();
+        FillUpdatePage();
+    }
+
+    Install InstalledLatest => latest == null ? null : installs.FirstOrDefault(i => i.Tag == latest.Tag);
+
+    void RefreshUpdPill(string text = null)
+    {
+        var b = F<Button>("UpdPill");
+        b.Background = new SolidColorBrush(Color.FromRgb(0x2A, 0x24, 0x36));
+        b.Foreground = new SolidColorBrush(Color.FromRgb(0xC9, 0xC2, 0xD6));
+        if (text != null) { b.Content = text; return; }
+        if (latestError != null) { b.Content = latestError.Length > 40 ? "Mises à jour indisponibles" : latestError; b.ToolTip = latestError; return; }
+        if (latest == null) { b.Content = "Vérifier les mises à jour"; return; }
+        var inst = InstalledLatest;
+        if (inst != null && cur != null && inst.Dir == cur.Dir) { b.Content = "✓ À jour"; b.Foreground = new SolidColorBrush(Color.FromRgb(0x6B, 0xE0, 0x9E)); }
+        else if (inst != null) b.Content = $"{latest.Tag} installée à côté";
+        else { b.Content = $"↑ {latest.Tag} disponible"; b.Background = new SolidColorBrush(Color.FromRgb(0x4A, 0x32, 0x16)); b.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0xB4, 0x54)); }
+    }
+
+    async void OnUpdPill()
+    {
+        if (latest == null) { await CheckUpdates(); if (latest == null) return; }
+        FillUpdatePage();
+        Show("Upd");
+    }
+
+    void FillUpdatePage()
+    {
+        if (latest == null) return;
+        var inst = InstalledLatest;
+        F<TextBlock>("UpdTitle").Text = (inst != null ? "Dernière version : " : "Nouvelle version : ") + latest.Tag + (latest.Prerelease ? "   [Test]" : "");
+        F<TextBlock>("UpdSub").Text = $"Publiée le {latest.Published:dd/MM/yyyy}  ·  officielle (github.com/larpcity/larp)  ·  {latest.ZipSize / 1048576} Mo  ·  pour carte {(Vendor == "amd" ? "AMD" : "NVIDIA")}";
+        F<TextBlock>("UpdNotes").Text = latest.ShortNotes();
+        var warn = new List<string>();
+        if (latest.Prerelease) warn.Add("Version de test : ta version actuelle est gardée, tu pourras y revenir dans les réglages.");
+        if (latest.FullShaderRebuild) warn.Add("Shaders recompilés au premier lancement (quelques minutes).");
+        if (latest.Sha256 == "") warn.Add("Le dépôt ne publie pas d'empreinte pour ce fichier : il ne pourra pas être vérifié.");
+        F<TextBlock>("UpdWarn").Text = string.Join("\n", warn);
+        var btn = F<Button>("UpdInstall");
+        if (inst != null)
+        {
+            btn.Content = cur != null && inst.Dir == cur.Dir ? "Déjà utilisée" : "Utiliser cette version";
+            btn.IsEnabled = cur == null || inst.Dir != cur.Dir;
+            F<TextBlock>("UpdStatus").Text = "Déjà installée dans « " + inst.Folder + " ».";
+        }
+        else { btn.Content = "Installer"; btn.IsEnabled = !busy; F<TextBlock>("UpdStatus").Text = "Elle sera installée à côté : rien n'est écrasé."; }
+    }
+
+    async Task OnInstall()
+    {
+        if (latest == null || busy) return;
+        var inst = InstalledLatest;
+        if (inst != null) { SelectInstall(inst); FillUpdatePage(); return; }
+        if (Running) { F<TextBlock>("UpdStatus").Text = "Ferme le jeu avant d'installer."; return; }
+        busy = true; RefreshPlay();
+        F<Button>("UpdInstall").IsEnabled = false;
+        var prog = new Progress<(int pct, string msg)>(p => { F<ProgressBar>("UpdBar").Value = p.pct; F<TextBlock>("UpdStatus").Text = p.msg; });
+        try
+        {
+            var ni = await Ops.InstallRelease(latest, Root, cur, Ops.CheckGame(cfg.GameExe) == null ? cfg.GameExe : null, cfg, prog);
+            busy = false;
+            installs = Install.Scan(Root);
+            SelectInstall(installs.First(i => i.Dir == ni.Dir));
+            F<TextBlock>("UpdStatus").Text = $"Prêt : {latest.Tag} est maintenant la version utilisée."
+                + (latest.FullShaderRebuild ? " Le premier lancement recompile les shaders." : "");
+            F<Button>("UpdInstall").Content = "Déjà utilisée";
+        }
+        catch (Exception ex)
+        {
+            busy = false;
+            F<TextBlock>("UpdStatus").Text = "Échec : " + ex.Message;
+            F<Button>("UpdInstall").IsEnabled = true;
+        }
+        RefreshAll();
+    }
+
+    void SelectInstall(Install i)
+    {
+        cur = i; cfg.Current = i.Folder;
+        Ops.ReadGraphicsInto(cur, cfg);
+        cfg.Save();
+        RefreshAll();
+    }
+
+    // ---------------- Reglages
+    TextBlock Section(string title)
+    {
+        var t = new TextBlock { Text = title, FontSize = 12, Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0x7A, 0xA8)), Margin = new Thickness(0, 18, 0, 8), FontWeight = FontWeights.SemiBold };
+        Target.Children.Add(t);
+        return t;
+    }
+
+    TextBlock Muted(string text, Panel into, double top = 0)
+    {
+        var t = new TextBlock { Text = text, FontSize = 12, Foreground = new SolidColorBrush(Color.FromRgb(0x9A, 0x93, 0xA8)), Margin = new Thickness(0, top, 0, 0) };
+        into.Children.Add(t);
+        return t;
+    }
+
+    WrapPanel Pills(string group, (string id, string label)[] items, Action<string> onPick, Panel into = null)
+    {
+        var w = new WrapPanel();
+        var list = new List<RadioButton>();
+        foreach (var (id, label) in items)
+        {
+            var rb = new RadioButton { Content = label, Tag = id, GroupName = group, Style = (Style)root.FindResource("Pill") };
+            rb.Checked += (s, e) => { if (!syncing) onPick(id); };
+            list.Add(rb); w.Children.Add(rb);
+        }
+        groups[group] = list;
+        (into ?? Target).Children.Add(w);
+        return w;
+    }
+
+    void SetPills(string group, string id)
+    {
+        syncing = true;
+        foreach (var rb in groups[group]) rb.IsChecked = (string)rb.Tag == id;
+        syncing = false;
+    }
+
+    void Row(string key, string label, string help, Action<bool> onChange)
+    {
+        var g = new Grid { Margin = new Thickness(0, 4, 0, 8) };
+        g.ColumnDefinitions.Add(new ColumnDefinition());
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var sp = new StackPanel { Margin = new Thickness(0, 0, 12, 0) };
+        sp.Children.Add(new TextBlock { Text = label, FontSize = 14 });
+        if (help != null) Muted(help, sp, 2);
+        g.Children.Add(sp);
+        var cb = new CheckBox { Style = (Style)root.FindResource("Switch") };
+        Grid.SetColumn(cb, 1);
+        cb.Checked += (s, e) => { if (!syncing) onChange(true); };
+        cb.Unchecked += (s, e) => { if (!syncing) onChange(false); };
+        g.Children.Add(cb);
+        switches[key] = cb;
+        Target.Children.Add(g);
+    }
+
+    Grid PathRow(out TextBlock line, out TextBlock check, string button, Action onClick)
+    {
+        var g = new Grid { Margin = new Thickness(0, 0, 0, 4) };
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition());
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        check = new TextBlock { FontSize = 15, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+        line = new TextBlock { FontSize = 12, Foreground = new SolidColorBrush(Color.FromRgb(0xC9, 0xC2, 0xD6)), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap };
+        var b = new Button { Content = button, Style = (Style)root.FindResource("Btn"), Margin = new Thickness(10, 0, 0, 0) };
+        b.Click += (s, e) => onClick();
+        Grid.SetColumn(line, 1); Grid.SetColumn(b, 2);
+        g.Children.Add(check); g.Children.Add(line); g.Children.Add(b);
+        Target.Children.Add(g);
+        return g;
+    }
+
+    void BuildSettings()
+    {
+        var setPanel = F<StackPanel>("SetPanel");
+        launcherPanel = new StackPanel();
+        gamePanel = new StackPanel { Visibility = Visibility.Collapsed };
+        Target = setPanel;
+        Pills("tab", new[] { ("game", "Réglages du jeu (F10)"), ("launcher", "Launcher") }, id =>
+        {
+            gamePanel.Visibility = id == "game" ? Visibility.Visible : Visibility.Collapsed;
+            launcherPanel.Visibility = id == "launcher" ? Visibility.Visible : Visibility.Collapsed;
+            if (id == "game") RebuildGame();
+        });
+        setPanel.Children.Add(gamePanel);
+        setPanel.Children.Add(launcherPanel);
+        SetPills("tab", "game");
+        gamePanel.Visibility = Visibility.Visible;
+
+        // ---- Onglet jeu : preregages + tous les reglages F10 testes
+        Target = gamePanel;
+        var panel = gamePanel;
+        Section("PRÉRÉGLAGE");
+        Pills("preset", new[] { ("bas", "Bas"), ("moyen", "Moyen"), ("eleve", "Élevé"), ("ultra", "Ultra"), ("perso", "Personnalisé") }, id =>
+        {
+            if (id != "perso") { var v = Ops.PresetValues(id); cfg.SeriesS = v.s; cfg.Upscale = v.up; cfg.Textures = v.tex; }
+            cfg.Preset = id; cfg.Save();
+            ApplyGraphicsNow();
+        });
+        presetDesc = Muted("", panel, 2);
+        presetDesc.Margin = new Thickness(0, 0, 0, 10);
+        Muted("Console émulée", panel);
+        Pills("console", new[] { ("x", "Series X"), ("s", "Series S") }, id => { cfg.SeriesS = id == "s"; Custom(); });
+        gameNote = Muted("", panel, 6);
+        gameNote.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0xB4, 0x54));
+        f10Panel = new StackPanel();
+        panel.Children.Add(f10Panel);
+
+        // ---- Onglet launcher
+        Target = launcherPanel;
+        panel = launcherPanel;
+        Section("CARTE GRAPHIQUE");
+        gpuLine = Muted("", panel);
+        gpuLine.Margin = new Thickness(0, 0, 0, 8);
+        Pills("gpu", new[] { ("auto", "Auto (détectée)"), ("amd", "AMD"), ("nvidia", "NVIDIA") }, id =>
+        {
+            cfg.Gpu = id; cfg.Save(); RefreshAll(); _ = CheckUpdates();
+        });
+
+        Section("JEU");
+        PathRow(out gameLine, out gameCheck, "Parcourir…", PickGame);
+
+        Section("VERSIONS DE LARP");
+        PathRow(out rootLine, out _, "Dossier…", PickRoot);
+        versionList = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
+        panel.Children.Add(versionList);
+
+        Section("MANETTE");
+        Row("pad", "Manette uniquement", "Clavier et souris désactivés en jeu", v => { cfg.PadOnly = v; cfg.Save(); });
+        Muted("Icônes des boutons", panel, 2);
+        Pills("prompts", new[] { ("auto", "Auto"), ("playstation", "PlayStation"), ("xbox", "Xbox") }, id => { cfg.Prompts = id; cfg.Save(); });
+        Row("rumble", "Vibrations dans les gâchettes", "DualSense : les vibrations du jeu passent aussi dans L2 / R2", v => { cfg.TriggerRumble = v; cfg.Save(); });
+
+        Section("PERFORMANCE");
+        Row("cores", "Un cœur par processeur console", "Plus d'images par seconde sur les processeurs à beaucoup de cœurs", v => { cfg.CoresTitle = v; cfg.Save(); });
+        Row("fast", "Compilation rapide des shaders", $"Utilise {Math.Max(8, Environment.ProcessorCount * 3 / 4)} threads au lieu de 8", v => { cfg.FastCompile = v; cfg.Save(); });
+        Row("wait", "Moins d'à-coups pendant la compilation", "Le jeu attend un peu un shader au lieu de sauter l'image", v => { cfg.PipelineWait = v; cfg.Save(); });
+
+        Section("SAUVEGARDES");
+        var saves = new Button { Content = "Mettre mes saves de côté (repartir de zéro)", Style = (Style)root.FindResource("Btn"), HorizontalAlignment = HorizontalAlignment.Left };
+        saves.Click += (s, e) => SavesAside();
+        panel.Children.Add(saves);
+        Muted("Les saves sont déplacées dans le dossier de la version, rien n'est supprimé.", panel, 6);
+    }
+
+    void Custom()
+    {
+        cfg.Preset = Ops.MatchPreset(cfg.SeriesS, cfg.Upscale, cfg.Textures);
+        cfg.Save(); RefreshSettings(); RefreshHome();
+    }
+
+    // Ecrit le preregage tout de suite dans settings.ini (jeu ferme) ; sinon au prochain lancement.
+    void ApplyGraphicsNow()
+    {
+        if (cur != null && !Running) { try { Ops.ApplyGraphics(cur, cfg, Vendor); } catch (Exception ex) { Error(ex.Message); } }
+        RefreshSettings(); RefreshHome(); RebuildGame();
+    }
+
+    // ---------------- Onglet "Reglages du jeu (F10)"
+    static readonly Dictionary<string, (string label, string help, string group)> Fr = new()
+    {
+        ["resolution"] = ("Résolution", "Taille de l'image en sortie (celle de ton écran).", "IMAGE"),
+        ["upscaler"] = ("Upscaler", "Ce qui agrandit l'image : FSR (AMD), DLSS (NVIDIA), DittoSR, ou celui du jeu (Non).", "IMAGE"),
+        ["upscaler_mode"] = ("Mode d'upscaling", "Résolution de rendu avant agrandissement : Natif 100 %, Qualité 67 %, Performance 50 %…", "IMAGE"),
+        ["upscaler_sharpening"] = ("Netteté", "Accentuation de l'image agrandie.", "IMAGE"),
+        ["texture_detail"] = ("Détail des textures", "Un ou deux crans plus bas si la mémoire de la carte sature.", "IMAGE"),
+        ["scaling_mode"] = ("Échelle de rendu du jeu", "Sans effet quand FSR ou DLSS est actif.", "IMAGE"),
+        ["taa"] = ("Anticrénelage temporel (TAA)", "Celui du jeu : 0 = coupé, 1 = réglage du jeu.", "IMAGE"),
+        ["frame_rate"] = ("Images par seconde visées", "Limite de fps du jeu (30 = console d'origine).", "FLUIDITÉ"),
+        ["frame_generation"] = ("Génération d'images", "Images inventées entre deux vraies : plus fluide, un peu plus de latence. Demande FSR ou DLSS.", "FLUIDITÉ"),
+        ["frame_generator"] = ("Générateur d'images", "Qui fabrique les images intermédiaires.", "FLUIDITÉ"),
+        ["sync_interval"] = ("Intervalle de synchro", "Rafraîchissements d'écran par image.", "FLUIDITÉ"),
+        ["reflex"] = ("NVIDIA Reflex", "Réduit la latence de la manette (cartes NVIDIA).", "FLUIDITÉ"),
+        ["nvapi_cvv"] = ("NVAPI CVV", "Option mémoire pour certaines cartes NVIDIA (au prochain démarrage).", "FLUIDITÉ"),
+        ["fsr_fg_version"] = ("Version de la génération FSR", "Par défaut = la plus récente du pilote. 3.1 si ça plante sur RX 9000.", "FLUIDITÉ"),
+        ["exposure"] = ("Exposition", "Luminosité de l'image, en direct.", "RENDU"),
+        ["gamma"] = ("Gamma", "15 = réglage du jeu.", "RENDU"),
+        ["motion_blur"] = ("Flou de mouvement", null, "RENDU"),
+        ["motion_blur_limit"] = ("Longueur max du flou", "16 = réglage du jeu.", "RENDU"),
+        ["motion_blur_scale"] = ("Intensité du flou", "1 = réglage du jeu.", "RENDU"),
+        ["display_mode"] = ("Mode d'affichage", "Au prochain démarrage.", "AFFICHAGE"),
+        ["perf_overlay"] = ("Compteur de performances", "Le panneau fps / mémoire (aussi avec F9).", "AFFICHAGE"),
+        ["language"] = ("Langue des menus larp", "Menu F10, compteur et conseils.", "AFFICHAGE"),
+        ["hud_placement"] = ("Position de la mini-carte", "Expérimental, écrans ultra-larges.", "AFFICHAGE"),
+        ["hud_scale"] = ("Taille de la mini-carte", "Expérimental.", "AFFICHAGE"),
+        ["first_person"] = ("Vue à la première personne", "Aussi avec F7 en jeu.", "AFFICHAGE"),
+    };
+
+    static string FrValue(string v) => v switch
+    {
+        "default" => "Par défaut", "off" => "Non", "on" => "Oui", "boost" => "Boost",
+        "full" => "Pleines", "1 level down" => "1 cran plus bas", "2 levels down" => "2 crans plus bas",
+        "native" => "Natif 100 %", "ultra quality" => "Ultra qualité 77 %", "quality" => "Qualité 67 %",
+        "balanced" => "Équilibré 58 %", "performance" => "Performance 50 %", "ultra performance" => "Ultra perf. 33 %",
+        "dlss" => "DLSS", "fsr" => "FSR", "dittosr" => "DittoSR", "ditto" => "DittoSR", "mvfg" => "MVFG",
+        "centered" => "Centrée", "screen edges" => "Bords de l'écran",
+        "windowed" => "Fenêtré", "borderless" => "Plein écran sans bordure",
+        "mini" => "Petit",
+        "en" => "English", "fr" => "Français", "de" => "Deutsch", "es" => "Español", "pl" => "Polski", "tr" => "Türkçe", "pt-BR" => "Português", "zh-CN" => "中文 (简)", "zh-TW" => "中文 (繁)",
+        _ => v,
+    };
+
+    void RebuildGame()
+    {
+        if (f10Panel == null) return;
+        f10Panel.Children.Clear();
+        bool run = Running;
+        gameNote.Text = run ? "Le jeu est lancé : ferme-le pour modifier ces réglages (ou utilise F10 en jeu)." : "";
+        f10Panel.IsEnabled = !run;
+        if (cur == null) return;
+
+        var opts = Ops.ReadGameOptions(cur.SettingsIni);
+        if (opts.Count == 0)
+        {
+            Target = f10Panel; Section("RÉGLAGES DU JEU");
+            Muted("Lance le jeu une fois avec cette version : larp crée alors ses réglages, qui apparaîtront ici.", f10Panel);
+            return;
+        }
+        // Le plafond d'images vient d'options.ini (il passe avant celui du menu).
+        var optIni = Path.Combine(cur.Dir, "options.ini");
+        var fr = opts.FirstOrDefault(o => o.Key == "frame_rate");
+        if (fr != null)
+        {
+            fr.File = optIni; fr.Values = new List<string> { "30", "40", "60" };
+            fr.Value = Ops.ReadFlat(optIni, "frame_rate") ?? "60";
+        }
+        var fg = Ops.ReadFlat(optIni, "fsr_fg_version");
+        if (fg != null && Vendor == "amd") opts.Add(new Ops.GameOption { Key = "fsr_fg_version", File = optIni, Value = fg, Values = new List<string> { "default", "3.1" } });
+        var menu = Path.Combine(cur.DataDir, "menu_style.ini");
+        opts.Add(new Ops.GameOption { Key = "display_mode", File = menu, Value = Ops.ReadFlat(menu, "display_mode") ?? "windowed", Values = new List<string> { "windowed", "borderless" }, NextStart = true });
+        var po = Ops.ReadFlat(menu, "perf_overlay") ?? "0";
+        opts.Add(new Ops.GameOption { Key = "perf_overlay", File = menu, Value = po, Values = new List<string> { "0", "mini", "1" }, NextStart = true });
+
+        if (Vendor != "nvidia") opts.RemoveAll(o => o.Key == "reflex" || o.Key == "nvapi_cvv");
+
+        Target = f10Panel;
+        foreach (var grp in new[] { "IMAGE", "FLUIDITÉ", "RENDU", "AFFICHAGE", "AUTRES" })
+        {
+            var inGroup = opts.Where(o => (Fr.TryGetValue(o.Key, out var f) ? f.group : "AUTRES") == grp).ToList();
+            if (inGroup.Count == 0) continue;
+            Section(grp);
+            foreach (var o in inGroup) GameRow(o);
+        }
+    }
+
+    void GameRow(Ops.GameOption o)
+    {
+        var (label, help) = Fr.TryGetValue(o.Key, out var f) ? (f.label, f.help) : (o.Label, o.Help);
+        if (o.NextStart) help = (help == null ? "" : help.TrimEnd('.') + ". ") + (help != null && help.Contains("prochain") ? "" : "Au prochain démarrage.");
+        Func<string, string> show = v => o.Key == "perf_overlay" ? (v == "0" ? "Non" : v == "mini" ? "Petit" : "Moyen") : FrValue(v);
+
+        var g = new Grid { Margin = new Thickness(0, 2, 0, 10) };
+        var sp = new StackPanel();
+        sp.Children.Add(new TextBlock { Text = label, FontSize = 14 });
+        if (!string.IsNullOrEmpty(help)) Muted(help, sp, 2);
+        g.Children.Add(sp);
+
+        if (o.Values.Count <= 4 && o.Values.All(v => show(v).Length <= 16))
+        {
+            var w = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+            foreach (var v in o.Values)
+            {
+                var rb = new RadioButton { Content = show(v), GroupName = "f10_" + o.Key, Style = (Style)root.FindResource("Pill"), IsChecked = v == o.Value };
+                var val = v;
+                rb.Checked += (s, e) => { if (!syncing) SetGameValue(o, val); };
+                w.Children.Add(rb);
+            }
+            sp.Children.Add(w);
+        }
+        else
+        {
+            // Selecteur < valeur > pour les longues listes.
+            g.ColumnDefinitions.Add(new ColumnDefinition());
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            sp.Margin = new Thickness(0, 0, 12, 0);
+            var step = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var prev = new Button { Content = "‹", Style = (Style)root.FindResource("Btn"), Padding = new Thickness(12, 4, 12, 6), FontSize = 15 };
+            var next = new Button { Content = "›", Style = (Style)root.FindResource("Btn"), Padding = new Thickness(12, 4, 12, 6), FontSize = 15 };
+            var txt = new TextBlock { Text = show(o.Value), Width = 150, TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center, FontSize = 13, TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis };
+            Action<int> move = d =>
+            {
+                int i = o.Values.IndexOf(o.Value);
+                i = (i + d + o.Values.Count) % o.Values.Count;
+                SetGameValue(o, o.Values[i]);
+                txt.Text = show(o.Value);
+            };
+            prev.Click += (s, e) => move(-1);
+            next.Click += (s, e) => move(1);
+            step.Children.Add(prev); step.Children.Add(txt); step.Children.Add(next);
+            Grid.SetColumn(step, 1);
+            g.Children.Add(step);
+        }
+        Target.Children.Add(g);
+    }
+
+    void SetGameValue(Ops.GameOption o, string v)
+    {
+        if (Running) { RebuildGame(); return; }
+        try
+        {
+            if (Path.GetFileName(o.File) == "settings.ini") Ops.WritePicture(o.File, new Dictionary<string, string> { [o.Key] = v });
+            else Ops.WriteFlat(o.File, o.Key, v);
+            o.Value = v;
+            if (o.Key == "upscaler_mode" || o.Key == "texture_detail")
+            {
+                Ops.ReadGraphicsInto(cur, cfg); cfg.Save();
+                RefreshSettings(); RefreshHome();
+            }
+        }
+        catch (Exception ex) { Error(ex.Message); }
+    }
+
+    string Recommended => gpu.VramGb >= 12 || gpu.VramGb == 0 ? "eleve" : gpu.VramGb >= 8 ? "moyen" : "bas";
+
+    string PresetLabel(string p) => p switch { "bas" => "Qualité basse", "moyen" => "Qualité moyenne", "eleve" => "Qualité élevée", "ultra" => "Qualité ultra", _ => "Qualité personnalisée" };
+
+    void RefreshSettings()
+    {
+        bool run = Running;
+        gpuLine.Text = $"Détectée : {gpu.Name}" + (gpu.VramGb > 0 ? $"  ·  {Math.Round(gpu.VramGb)} Go" : "") + $"  ·  versions {(Vendor == "amd" ? "AMD" : Vendor == "nvidia" ? "NVIDIA" : "non prises en charge")}";
+        SetPills("gpu", cfg.Gpu);
+
+        var gerr = Ops.CheckGame(cfg.GameExe);
+        gameCheck.Text = gerr == null ? "✓" : "✕";
+        gameCheck.Foreground = new SolidColorBrush(gerr == null ? Color.FromRgb(0x6B, 0xE0, 0x9E) : Color.FromRgb(0xFF, 0x6B, 0x6B));
+        gameLine.Text = gerr == null ? cfg.GameExe : gerr;
+        gameLine.ToolTip = cfg.GameExe;
+
+        rootLine.Text = Root; rootLine.ToolTip = Root;
+        versionList.Children.Clear();
+        var list = new List<RadioButton>();
+        foreach (var i in installs)
+        {
+            var rb = new RadioButton { Style = (Style)root.FindResource("Pill"), GroupName = "ver", Tag = i.Folder, IsEnabled = !run && !busy, HorizontalAlignment = HorizontalAlignment.Stretch };
+            var sp = new StackPanel();
+            sp.Children.Add(new TextBlock { Text = i.Label, FontSize = 13, Foreground = rb.Foreground });
+            sp.Children.Add(new TextBlock { Text = (i.LastPlayed > DateTime.MinValue ? "Dernière partie : " + i.LastPlayed.ToString("dd/MM HH:mm") + "  ·  " : "") + i.Build, FontSize = 11, Foreground = new SolidColorBrush(Color.FromRgb(0x8A, 0x83, 0x98)), TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap });
+            rb.Content = sp;
+            rb.IsChecked = cur != null && i.Dir == cur.Dir;
+            var inst = i;
+            rb.Checked += (s, e) => { if (!syncing && (cur == null || inst.Dir != cur.Dir)) SelectInstall(inst); };
+            versionList.Children.Add(rb);
+        }
+        if (installs.Count == 0) Muted("Aucune version de larp dans ce dossier.", versionList);
+        if (run) Muted("Ferme le jeu pour changer de version.", versionList);
+
+        SetPills("preset", cfg.Preset);
+        presetDesc.Text = cfg.Preset switch
+        {
+            "bas" => $"Console Series S, rendu à 50 % puis {UpscalerName}, textures allégées. Pour les petites cartes (6-8 Go).",
+            "moyen" => $"Console Series S, rendu à 58 % puis {UpscalerName}, textures un cran plus bas.",
+            "eleve" => $"Comme sur Xbox Series X : rendu à 67 % puis {UpscalerName}, textures pleines.",
+            "ultra" => $"Series X rendue en natif 100 % ({UpscalerName} en anticrénelage seul). Très gourmand.",
+            _ => "Tes propres choix ci-dessous.",
+        } + (cfg.Preset == Recommended ? "  Recommandé pour ta carte." : "");
+        SetPills("console", cfg.SeriesS ? "s" : "x");
+        SetPills("prompts", cfg.Prompts);
+        syncing = true;
+        switches["pad"].IsChecked = cfg.PadOnly;
+        switches["rumble"].IsChecked = cfg.TriggerRumble;
+        switches["cores"].IsChecked = cfg.CoresTitle;
+        switches["fast"].IsChecked = cfg.FastCompile;
+        switches["wait"].IsChecked = cfg.PipelineWait;
+        syncing = false;
+    }
+
+    void PickGame()
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Sélectionne game_scarlett_master.exe (dans le dossier du jeu)",
+            Filter = "Jeu (game_scarlett_master.exe)|game_scarlett_master.exe|Tous les .exe|*.exe",
+        };
+        if (File.Exists(cfg.GameExe)) dlg.InitialDirectory = Path.GetDirectoryName(cfg.GameExe);
+        if (dlg.ShowDialog(this) != true) return;
+        var err = Ops.CheckGame(dlg.FileName);
+        if (err != null) { MessageBox.Show(err, "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+        cfg.GameExe = dlg.FileName; cfg.Save();
+        foreach (var i in installs) { try { Ops.WriteGameDir(i, cfg.GameExe); } catch { } }
+        RefreshAll();
+    }
+
+    void PickRoot()
+    {
+        using var dlg = new System.Windows.Forms.FolderBrowserDialog { Description = "Dossier qui contient tes versions de larp (chaque version = un dossier avec bin\\larp.exe)", SelectedPath = Root };
+        if (dlg.ShowDialog() != System.Windows.Forms.DialogResult.OK) return;
+        cfg.VersionsRoot = Config.Rel(dlg.SelectedPath);
+        LoadInstalls();
+        if (cur != null) Ops.ReadGraphicsInto(cur, cfg);
+        cfg.Save();
+        RefreshAll();
+        FillUpdatePage(); RefreshUpdPill();
+    }
+
+    void SavesAside()
+    {
+        if (cur == null) return;
+        if (Running) { MessageBox.Show("Ferme le jeu d'abord.", "Scarlett Launcher"); return; }
+        var ok = MessageBox.Show($"Mettre de côté les saves de « {cur.Folder} » ?\n\nLe jeu repartira d'une nouvelle partie. Les saves sont déplacées (pas supprimées) dans un dossier « saves-mises-de-cote-… » de cette version. Tes réglages restent.",
+            "Scarlett Launcher", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (ok != MessageBoxResult.Yes) return;
+        try
+        {
+            var dest = Ops.SetSavesAside(cur);
+            MessageBox.Show(dest == null ? "Aucune save à mettre de côté." : "Saves déplacées dans :\n" + dest, "Scarlett Launcher");
+        }
+        catch (Exception ex) { MessageBox.Show(ex.Message, "Scarlett Launcher : erreur"); }
+    }
+}

@@ -1,0 +1,5 @@
+# Binaires compiles
+*.exe
+*.pdb
+# Config locale du launcher
+launcher.json

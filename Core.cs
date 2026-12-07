@@ -1,0 +1,620 @@
+// Logique du launcher : config, carte graphique, installations larp, mises a jour, reglages.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using Microsoft.Win32;
+
+namespace ScarlettLauncher;
+
+public class Config
+{
+    public string GameExe { get; set; } = "";
+    public string VersionsRoot { get; set; } = "";
+    public string Current { get; set; } = "";
+    public string Gpu { get; set; } = "auto";          // auto | amd | nvidia
+    public string Preset { get; set; } = "";           // bas | moyen | eleve | ultra | perso ("" = lire settings.ini)
+    public bool SeriesS { get; set; }
+    public string Upscale { get; set; } = "quality";
+    public string Textures { get; set; } = "full";
+    public bool PadOnly { get; set; }
+    public string Prompts { get; set; } = "auto";      // auto | playstation | xbox
+    public bool TriggerRumble { get; set; }
+    public bool CoresTitle { get; set; } = true;
+    public bool FastCompile { get; set; } = true;
+    public bool PipelineWait { get; set; } = true;
+    public bool Imported { get; set; }
+
+    [ScriptIgnore] public static string Dir => AppDomain.CurrentDomain.BaseDirectory;
+    [ScriptIgnore] static string FilePath => Path.Combine(Dir, "launcher.json");
+
+    public static Config Load()
+    {
+        Config c = null;
+        try { if (File.Exists(FilePath)) c = new JavaScriptSerializer().Deserialize<Config>(File.ReadAllText(FilePath)); } catch { }
+        c ??= new Config();
+        if (string.IsNullOrEmpty(c.VersionsRoot)) c.VersionsRoot = "..";
+        return c;
+    }
+
+    public void Save()
+    {
+        var json = new JavaScriptSerializer().Serialize(this).Replace(",\"", ",\r\n  \"").Replace("{\"", "{\r\n  \"").Replace("}", "\r\n}");
+        File.WriteAllText(FilePath, json, new UTF8Encoding(false));
+    }
+
+    // Les chemins sous le meme disque que le launcher sont gardes en relatif : deplacer le tout reste valide.
+    public static string Abs(string p) => string.IsNullOrEmpty(p) ? "" : Path.GetFullPath(Path.IsPathRooted(p) ? p : Path.Combine(Dir, p));
+    public static string Rel(string p)
+    {
+        p = Path.GetFullPath(p);
+        if (!string.Equals(Path.GetPathRoot(p), Path.GetPathRoot(Dir), StringComparison.OrdinalIgnoreCase)) return p;
+        var rel = Uri.UnescapeDataString(new Uri(Dir).MakeRelativeUri(new Uri(p.TrimEnd('\\') + "\\")).ToString()).Replace('/', '\\').TrimEnd('\\');
+        return rel == "" ? "." : rel;
+    }
+}
+
+public class GpuInfo
+{
+    public string Name = "Carte inconnue";
+    public string Vendor = "";   // amd | nvidia | intel | ""
+    public double VramGb;
+
+    public string VendorLabel => Vendor switch { "amd" => "AMD", "nvidia" => "NVIDIA", "intel" => "Intel", _ => "inconnue" };
+
+    public static GpuInfo Detect()
+    {
+        var all = new List<GpuInfo>();
+        try
+        {
+            using var cls = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}");
+            foreach (var sub in cls.GetSubKeyNames().Where(n => Regex.IsMatch(n, @"^\d{4}$")))
+            {
+                try
+                {
+                    using var k = cls.OpenSubKey(sub);
+                    var id = (k.GetValue("MatchingDeviceId") as string ?? "").ToLowerInvariant();
+                    var g = new GpuInfo { Name = k.GetValue("DriverDesc") as string ?? "?" };
+                    if (id.Contains("ven_1002")) g.Vendor = "amd";
+                    else if (id.Contains("ven_10de")) g.Vendor = "nvidia";
+                    else if (id.Contains("ven_8086")) g.Vendor = "intel";
+                    else continue;
+                    var mem = k.GetValue("HardwareInformation.qwMemorySize");
+                    if (mem is long l) g.VramGb = l / 1073741824.0;
+                    else if (mem is byte[] b && b.Length >= 8) g.VramGb = BitConverter.ToInt64(b, 0) / 1073741824.0;
+                    all.Add(g);
+                }
+                catch { }
+            }
+        }
+        catch { }
+        // Une vraie carte (AMD / NVIDIA) passe avant la puce Intel ; entre deux, la plus grosse memoire.
+        return all.OrderBy(g => g.Vendor == "intel" ? 1 : 0).ThenByDescending(g => g.VramGb).FirstOrDefault() ?? new GpuInfo();
+    }
+}
+
+public class Install
+{
+    public string Dir = "";
+    public string Folder => Path.GetFileName(Dir);
+    public string Build = "";
+    public string Tag = "";
+    public string Flavor = "";   // amd | nvidia
+    public DateTime LastPlayed;
+
+    public string Label => Tag == "" ? Folder : $"{Folder}  ·  {Tag}{(Flavor == "amd" ? "" : Flavor == "nvidia" ? " (NVIDIA)" : "")}";
+    public string DataDir => Path.Combine(Dir, "data", "7952987A");
+    public string SettingsIni => Path.Combine(DataDir, "settings.ini");
+    public string LaunchPs1 => Path.Combine(Dir, "bin", "launch.ps1");
+    public string LogsDir => Path.Combine(Dir, "logs");
+
+    public static List<Install> Scan(string root)
+    {
+        var list = new List<Install>();
+        if (!Directory.Exists(root)) return list;
+        foreach (var d in Directory.GetDirectories(root))
+        {
+            if (!File.Exists(Path.Combine(d, "bin", "larp.exe")) || !File.Exists(Path.Combine(d, "bin", "launch.ps1"))) continue;
+            var i = new Install { Dir = d };
+            var bt = Path.Combine(d, "BUILD.txt");
+            if (File.Exists(bt)) i.Build = File.ReadLines(bt).FirstOrDefault() ?? "";
+            var m = Regex.Match(i.Build, @"v\d+\.\d+\.\d+(-[a-z]+(\.\d+)?)?");
+            i.Tag = m.Success ? m.Value : "";
+            i.Flavor = Regex.IsMatch(i.Build, "amd", RegexOptions.IgnoreCase) ? "amd" : "nvidia";
+            foreach (var f in new[] { "play.log", "play.log.err" })
+            {
+                var p = Path.Combine(i.LogsDir, f);
+                if (File.Exists(p) && File.GetLastWriteTime(p) > i.LastPlayed) i.LastPlayed = File.GetLastWriteTime(p);
+            }
+            list.Add(i);
+        }
+        return list.OrderByDescending(i => i.LastPlayed).ToList();
+    }
+}
+
+public class Release
+{
+    public string Tag = "", Name = "", Body = "", ZipName = "", ZipUrl = "", Sha256 = "";
+    public long ZipSize;
+    public bool Prerelease;
+    public DateTime Published;
+
+    public static async Task<Release> Latest(string vendor)
+    {
+        using var http = Http();
+        var json = await http.GetStringAsync("https://api.github.com/repos/larpcity/larp/releases?per_page=40");
+        var list = new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Deserialize<List<Dictionary<string, object>>>(json);
+        var pattern = vendor == "amd" ? @"^v\d+\.\d+\.\d+-amd(\.\d+)?$" : @"^v\d+\.\d+\.\d+$";
+        foreach (var r in list)
+        {
+            var tag = r["tag_name"] as string ?? "";
+            if (!Regex.IsMatch(tag, pattern) || (r["draft"] is bool d && d)) continue;
+            var assets = r["assets"] as System.Collections.ArrayList;
+            var zip = assets?.Cast<Dictionary<string, object>>().FirstOrDefault(a => (a["name"] as string ?? "").EndsWith("FULL.zip") && (a["name"] as string).Contains("windows"));
+            if (zip == null) continue;
+            var rel = new Release
+            {
+                Tag = tag,
+                Name = r["name"] as string ?? tag,
+                Body = r["body"] as string ?? "",
+                Prerelease = r["prerelease"] is bool p && p,
+                ZipName = zip["name"] as string,
+                ZipUrl = zip["browser_download_url"] as string,
+                ZipSize = Convert.ToInt64(zip["size"]),
+                Sha256 = ((zip.ContainsKey("digest") ? zip["digest"] as string : null) ?? "").Replace("sha256:", "").ToLowerInvariant(),
+            };
+            DateTime.TryParse(r["published_at"] as string, out rel.Published);
+            return rel;
+        }
+        return null;
+    }
+
+    public static HttpClient Http()
+    {
+        ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+        var h = new HttpClient { Timeout = TimeSpan.FromMinutes(30) };
+        h.DefaultRequestHeaders.UserAgent.ParseAdd("Scarlett-Launcher/1.0");
+        return h;
+    }
+
+    // Les notes de version en quelques lignes lisibles : les titres et les puces du debut.
+    public string ShortNotes()
+    {
+        // La partie "What is new" si elle existe, sinon le debut ; puces seulement, raccourcies.
+        var body = Body.Replace("\r", "");
+        var m = Regex.Match(body, @"(?ms)^###[^\n]*new[^\n]*\n(.*?)(?=^### |\z)", RegexOptions.IgnoreCase);
+        var part = m.Success ? m.Groups[1].Value : body;
+        var lines = part.Split('\n')
+            .Select(l => Regex.Replace(l.Trim().TrimStart('>').Trim(), @"\*\*|`|\[!WARNING\]|\(\s*`?#\d+`?[^)]*\)|\[([^\]]*)\]\([^)]*\)", "$1").Trim())
+            .Where(l => l.StartsWith("- ") && l.Length > 4)
+            .Select(l => l.Substring(2).Trim())
+            .Select(l => l.Length > 150 ? l.Substring(0, l.LastIndexOf(' ', 147)) + "…" : l)
+            .Take(10)
+            .Select(l => "•  " + l);
+        var s = string.Join("\n", lines);
+        return s == "" ? "Pas de notes de version." : s + "\n\nNotes complètes : github.com/larpcity/larp/releases";
+    }
+
+    public bool FullShaderRebuild => Regex.IsMatch(Body, @"Shader cache impact:?\s*FULL", RegexOptions.IgnoreCase);
+}
+
+public static class Ops
+{
+    public const string BlockStart = "# >>> Scarlett Launcher (ecrit par le launcher, modifier dans le launcher)";
+    public const string BlockEnd = "# <<< Scarlett Launcher";
+
+    public static Dictionary<string, string> EnvFor(Config c)
+    {
+        var e = new Dictionary<string, string>();
+        if (c.FastCompile) e["LARP_PRELOAD_THREADS"] = Math.Max(8, Environment.ProcessorCount * 3 / 4).ToString();
+        if (c.TriggerRumble) e["LARP_DS_TRIGGER_RUMBLE"] = "1";
+        if (c.PipelineWait) e["LARP_PIPELINE_WAIT_MS"] = "8";
+        if (c.PadOnly) e["LARP_CONTROLS"] = "pad";
+        if (c.Prompts != "auto") e["LARP_PROMPTS"] = c.Prompts;
+        if (c.CoresTitle) e["LARP_CORES"] = "title";
+        return e;
+    }
+
+    // Reprend les reglages deja mis a la main dans launch.ps1 (premiere ouverture du launcher).
+    public static void ImportFrom(Install i, Config c)
+    {
+        var env = new Dictionary<string, string>();
+        foreach (Match m in Regex.Matches(File.ReadAllText(i.LaunchPs1), @"(?m)^\s*\$env:(LARP_\w+)\s*=\s*'([^']*)'"))
+            env[m.Groups[1].Value] = m.Groups[2].Value;
+        string v;
+        c.FastCompile = env.TryGetValue("LARP_PRELOAD_THREADS", out v) && v != "8";
+        c.TriggerRumble = env.ContainsKey("LARP_DS_TRIGGER_RUMBLE");
+        c.PipelineWait = env.ContainsKey("LARP_PIPELINE_WAIT_MS");
+        c.PadOnly = env.TryGetValue("LARP_CONTROLS", out v) && v == "pad";
+        c.Prompts = env.TryGetValue("LARP_PROMPTS", out v) && (v == "playstation" || v == "xbox") ? v : "auto";
+        c.CoresTitle = env.TryGetValue("LARP_CORES", out v) && v == "title";
+    }
+
+    public static void WriteEnvBlock(Install i, Config c)
+    {
+        var path = i.LaunchPs1;
+        var bytes = File.ReadAllBytes(path);
+        bool bom = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF;
+        var text = new UTF8Encoding(false).GetString(bytes, bom ? 3 : 0, bytes.Length - (bom ? 3 : 0));
+        var nl = text.Contains("\r\n") ? "\r\n" : "\n";
+        var lines = text.Replace("\r\n", "\n").Split('\n').ToList();
+
+        var backup = path + ".avant-launcher";
+        if (!File.Exists(backup)) File.Copy(path, backup);
+
+        // Retire l'ancien bloc du launcher et les anciennes modifs faites a la main.
+        var outl = new List<string>();
+        bool inBlock = false;
+        for (int n = 0; n < lines.Count; n++)
+        {
+            var l = lines[n];
+            if (l.StartsWith("# >>> ") && l.Contains("Launcher")) { inBlock = true; continue; }
+            if (inBlock) { if (l.StartsWith("# <<< ") && l.Contains("Launcher")) inBlock = false; continue; }
+            if (l.StartsWith("# Modif locale")) { if (n + 1 < lines.Count && lines[n + 1].TrimStart().StartsWith("$env:LARP_")) n++; continue; }
+            outl.Add(l);
+        }
+        int at = outl.FindIndex(l => l.StartsWith("$logs = Join-Path"));
+        if (at < 0) at = outl.FindIndex(l => l.StartsWith("$p = Start-Process"));
+        if (at < 0) throw new Exception("launch.ps1 de cette version a une forme inconnue : reglages non appliques.");
+        var block = new List<string> { BlockStart };
+        foreach (var kv in EnvFor(c)) block.Add($"$env:{kv.Key} = '{kv.Value}'");
+        block.Add(BlockEnd);
+        outl.InsertRange(at, block);
+        var result = string.Join(nl, outl);
+        if (result != text.Replace("\r\n", "\n").Replace("\n", nl))
+            File.WriteAllText(path, result, new UTF8Encoding(bom));
+    }
+
+    // ---- Preregages graphiques : uniquement des reglages testes par larp (section [picture]).
+    public static readonly string[] PresetIds = { "bas", "moyen", "eleve", "ultra" };
+    public static (bool s, string up, string tex) PresetValues(string p) => p switch
+    {
+        "bas" => (true, "performance", "2 levels down"),
+        "moyen" => (true, "balanced", "1 level down"),
+        "ultra" => (false, "native", "full"),
+        _ => (false, "quality", "full"),
+    };
+    public static string MatchPreset(bool s, string up, string tex)
+    {
+        foreach (var p in PresetIds) { var v = PresetValues(p); if (v.s == s && v.up == up && v.tex == tex) return p; }
+        return "perso";
+    }
+
+    public static Dictionary<string, string> ReadPicture(string ini)
+    {
+        var d = new Dictionary<string, string>();
+        if (!File.Exists(ini)) return d;
+        string sec = "";
+        foreach (var raw in File.ReadAllLines(ini))
+        {
+            var l = raw.Trim();
+            if (l.StartsWith("[")) { sec = l.Trim('[', ']'); continue; }
+            if (sec != "picture" || l.StartsWith(";") || !l.Contains("=")) continue;
+            var kv = l.Split(new[] { '=' }, 2);
+            d[kv[0].Trim()] = kv[1].Trim();
+        }
+        return d;
+    }
+
+    public static void WritePicture(string ini, Dictionary<string, string> set)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(ini));
+        string text = File.Exists(ini) ? File.ReadAllText(ini) : "[picture]\n";
+        var nl = text.Contains("\r\n") ? "\r\n" : "\n";
+        var lines = text.Replace("\r\n", "\n").Split('\n').ToList();
+        int secStart = lines.FindIndex(l => l.Trim() == "[picture]");
+        if (secStart < 0) { lines.Insert(0, "[picture]"); secStart = 0; }
+        int secEnd = lines.FindIndex(secStart + 1, l => l.Trim().StartsWith("["));
+        if (secEnd < 0) secEnd = lines.Count;
+        foreach (var kv in set)
+        {
+            int idx = -1;
+            for (int n = secStart + 1; n < secEnd; n++)
+                if (Regex.IsMatch(lines[n], @"^\s*" + Regex.Escape(kv.Key) + @"\s*=")) { idx = n; break; }
+            var line = $"{kv.Key} = {kv.Value}";
+            if (idx >= 0) lines[idx] = line; else { lines.Insert(secStart + 1, line); secEnd++; }
+        }
+        var result = string.Join(nl, lines);
+        if (!File.Exists(ini) || result != text) File.WriteAllText(ini, result, new UTF8Encoding(false));
+    }
+
+    // ---- Reglages du jeu (F10) : lus dans les commentaires que larp ecrit lui-meme dans settings.ini.
+    public class GameOption
+    {
+        public string Key = "", Label = "", Help = "", Value = "default", File = "";
+        public List<string> Values = new();
+        public bool NextStart;
+    }
+
+    public static List<GameOption> ReadGameOptions(string ini)
+    {
+        var list = new List<GameOption>();
+        if (!File.Exists(ini)) return list;
+        string sec = "";
+        var comments = new List<string>();
+        foreach (var raw in File.ReadAllLines(ini))
+        {
+            var l = raw.Trim();
+            if (l.StartsWith("[")) { sec = l.Trim('[', ']'); comments.Clear(); continue; }
+            if (l.StartsWith(";")) { comments.Add(l.TrimStart(';').Trim()); continue; }
+            if (l == "") { comments.Clear(); continue; }
+            if (sec != "picture" || !l.Contains("=")) { comments.Clear(); continue; }
+            var kv = l.Split(new[] { '=' }, 2);
+            var o = new GameOption { Key = kv[0].Trim(), Value = kv[1].Trim(), File = ini };
+            var head = comments.FirstOrDefault() ?? o.Key;
+            int dot = head.IndexOf(". ");
+            o.Label = dot > 0 ? head.Substring(0, dot) : head.TrimEnd('.');
+            o.Help = dot > 0 ? head.Substring(dot + 2) : "";
+            var vl = comments.FirstOrDefault(c => c.StartsWith("Values:"));
+            if (vl != null)
+            {
+                o.NextStart = vl.Contains("at the next start");
+                var vals = vl.Substring(7);
+                int end = vals.IndexOf(". Takes effect");
+                if (end >= 0) vals = vals.Substring(0, end);
+                foreach (var v in vals.Split(',').Select(x => x.Trim()).Where(x => x != ""))
+                {
+                    var r = Regex.Match(v, @"^(-?\d+) to (-?\d+)$");
+                    if (r.Success) for (int n = int.Parse(r.Groups[1].Value); n <= int.Parse(r.Groups[2].Value); n++) o.Values.Add(n.ToString());
+                    else o.Values.Add(v.TrimEnd('.'));
+                }
+            }
+            if (!o.Values.Contains(o.Value)) o.Values.Insert(0, o.Value);
+            if (o.Values.Count > 1) list.Add(o);
+            comments.Clear();
+        }
+        return list;
+    }
+
+    // menu_style.ini : options de demarrage du menu F10 (cle = valeur, sans section).
+    public static string ReadFlat(string ini, string key)
+    {
+        if (!File.Exists(ini)) return null;
+        foreach (var l in File.ReadAllLines(ini))
+        {
+            var m = Regex.Match(l, @"^\s*" + Regex.Escape(key) + @"\s*=\s*(.*)$");
+            if (m.Success) return m.Groups[1].Value.Trim();
+        }
+        return null;
+    }
+
+    public static void WriteFlat(string ini, string key, string value)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(ini));
+        var lines = File.Exists(ini) ? File.ReadAllLines(ini).ToList() : new List<string>();
+        int idx = lines.FindIndex(l => Regex.IsMatch(l, @"^\s*" + Regex.Escape(key) + @"\s*="));
+        var line = $"{key} = {value}";
+        if (idx >= 0) lines[idx] = line; else lines.Add(line);
+        File.WriteAllLines(ini, lines, new UTF8Encoding(false));
+    }
+
+    public static void ApplyGraphics(Install i, Config c, string vendor)
+    {
+        var cur = ReadPicture(i.SettingsIni);
+        var set = new Dictionary<string, string>
+        {
+            ["upscaler_mode"] = c.Upscale,
+            ["texture_detail"] = c.Textures == "full" ? "default" : c.Textures,
+        };
+        cur.TryGetValue("upscaler", out var up);
+        if (string.IsNullOrEmpty(up) || up == "default" || up == "off") set["upscaler"] = vendor == "nvidia" ? "dlss" : "fsr";
+        WritePicture(i.SettingsIni, set);
+    }
+
+    public static void ReadGraphicsInto(Install i, Config c)
+    {
+        var cur = ReadPicture(i.SettingsIni);
+        if (cur.TryGetValue("upscaler_mode", out var u) && u != "default") c.Upscale = u;
+        if (cur.TryGetValue("texture_detail", out var t)) c.Textures = t == "default" ? "full" : t;
+        c.Preset = MatchPreset(c.SeriesS, c.Upscale, c.Textures);
+    }
+
+    // ---- Jeu
+    public static string CheckGame(string exe)
+    {
+        if (string.IsNullOrEmpty(exe) || !File.Exists(exe)) return "Jeu introuvable : sélectionne game_scarlett_master.exe.";
+        if (!Path.GetFileName(exe).Equals("game_scarlett_master.exe", StringComparison.OrdinalIgnoreCase)) return "Ce n'est pas le bon fichier : il faut game_scarlett_master.exe.";
+        var dir = Path.GetDirectoryName(exe);
+        if (!File.Exists(Path.Combine(dir, "MicrosoftGame.Config")) || !Directory.EnumerateFiles(dir, "*.rpf").Any())
+            return "Les fichiers du jeu (.rpf, MicrosoftGame.Config) ne sont pas à côté de ce .exe.";
+        return null;
+    }
+
+    public static void WriteGameDir(Install i, string exe)
+    {
+        var p = Path.Combine(i.Dir, "game-dir.txt");
+        var dir = Path.GetDirectoryName(exe);
+        if (File.Exists(p) && File.ReadLines(p).FirstOrDefault()?.Trim() == dir) return;
+        File.WriteAllText(p, dir + "\r\n", new UTF8Encoding(true));
+    }
+
+    public static string GameDirOf(Install i)
+    {
+        var p = Path.Combine(i.Dir, "game-dir.txt");
+        if (!File.Exists(p)) return null;
+        var d = File.ReadLines(p).FirstOrDefault()?.Trim();
+        return string.IsNullOrEmpty(d) ? null : Path.Combine(d, "game_scarlett_master.exe");
+    }
+
+    public static string SetSavesAside(Install i)
+    {
+        var dest = Path.Combine(i.Dir, "saves-mises-de-cote-" + DateTime.Now.ToString("yyyy-MM-dd_HH'h'mm"));
+        int moved = 0;
+        foreach (var rel in new[] { "saves", @"storage\cloudcache", @"storage\cloudpers" })
+        {
+            var src = Path.Combine(i.DataDir, rel);
+            if (!Directory.Exists(src)) continue;
+            var dst = Path.Combine(dest, rel);
+            Directory.CreateDirectory(Path.GetDirectoryName(dst));
+            Directory.Move(src, dst);
+            moved++;
+        }
+        return moved == 0 ? null : dest;
+    }
+
+    public static void CopyDir(string src, string dst)
+    {
+        Directory.CreateDirectory(dst);
+        foreach (var f in Directory.GetFiles(src)) File.Copy(f, Path.Combine(dst, Path.GetFileName(f)), true);
+        foreach (var d in Directory.GetDirectories(src)) CopyDir(d, Path.Combine(dst, Path.GetFileName(d)));
+    }
+
+    // ---- Installation d'une nouvelle version, a cote des autres
+    public static async Task<Install> InstallRelease(Release r, string root, Install from, string gameExe, Config c, IProgress<(int pct, string msg)> prog)
+    {
+        var work = Path.Combine(root, ".launcher-telechargements");
+        Directory.CreateDirectory(work);
+        var zip = Path.Combine(work, r.ZipName);
+
+        prog.Report((0, "Téléchargement…"));
+        using (var http = Release.Http())
+        using (var resp = await http.GetAsync(r.ZipUrl, HttpCompletionOption.ResponseHeadersRead))
+        {
+            resp.EnsureSuccessStatusCode();
+            long total = resp.Content.Headers.ContentLength ?? r.ZipSize;
+            using var s = await resp.Content.ReadAsStreamAsync();
+            using var f = File.Create(zip);
+            var buf = new byte[1 << 16];
+            long done = 0; int read, last = -1;
+            while ((read = await s.ReadAsync(buf, 0, buf.Length)) > 0)
+            {
+                await f.WriteAsync(buf, 0, read);
+                done += read;
+                int pct = total > 0 ? (int)(done * 60 / total) : 0;
+                if (pct != last) { last = pct; prog.Report((pct, $"Téléchargement… {done / 1048576} / {total / 1048576} Mo")); }
+            }
+        }
+
+        prog.Report((62, "Vérification de l'empreinte…"));
+        string hash;
+        using (var sha = SHA256.Create())
+        using (var f = File.OpenRead(zip))
+            hash = BitConverter.ToString(await Task.Run(() => sha.ComputeHash(f))).Replace("-", "").ToLowerInvariant();
+        if (r.Sha256 != "" && hash != r.Sha256)
+        {
+            File.Delete(zip);
+            throw new Exception("L'empreinte du fichier téléchargé ne correspond pas à celle publiée : installation annulée.");
+        }
+
+        prog.Report((70, "Décompression…"));
+        var ex = Path.Combine(work, "extrait-" + r.Tag);
+        if (Directory.Exists(ex)) Directory.Delete(ex, true);
+        await Task.Run(() => ZipFile.ExtractToDirectory(zip, ex));
+        var larp = Directory.Exists(Path.Combine(ex, "Larp")) ? Path.Combine(ex, "Larp") : ex;
+        if (!File.Exists(Path.Combine(larp, "bin", "larp.exe"))) throw new Exception("Archive inattendue : bin\\larp.exe absent.");
+
+        var target = Path.Combine(root, "larp " + r.Tag);
+        for (int n = 2; Directory.Exists(target); n++) target = Path.Combine(root, $"larp {r.Tag} ({n})");
+        Directory.Move(larp, target);
+        try { Directory.Delete(ex, true); File.Delete(zip); if (!Directory.EnumerateFileSystemEntries(work).Any()) Directory.Delete(work); } catch { }
+
+        var ni = Install.Scan(root).First(x => x.Dir == target);
+        if (from != null)
+        {
+            prog.Report((80, "Copie de tes saves et réglages…"));
+            await Task.Run(() =>
+            {
+                var oldData = Path.Combine(from.Dir, "data");
+                if (Directory.Exists(oldData)) CopyDir(oldData, Path.Combine(target, "data"));
+                foreach (var name in new[] { "controls.ini" })
+                    if (File.Exists(Path.Combine(from.Dir, name))) File.Copy(Path.Combine(from.Dir, name), Path.Combine(target, name), true);
+                var sdl = Path.Combine(from.Dir, "bin", "SDL3.dll");
+                if (File.Exists(sdl) && !File.Exists(Path.Combine(target, "bin", "SDL3.dll"))) File.Copy(sdl, Path.Combine(target, "bin", "SDL3.dll"));
+                MergeOptions(Path.Combine(from.Dir, "options.ini"), Path.Combine(target, "options.ini"));
+                if (!r.FullShaderRebuild && Directory.Exists(Path.Combine(from.Dir, "cache")))
+                {
+                    prog.Report((88, "Copie du cache de shaders…"));
+                    CopyDir(Path.Combine(from.Dir, "cache"), Path.Combine(target, "cache"));
+                }
+            });
+        }
+        if (!string.IsNullOrEmpty(gameExe)) WriteGameDir(ni, gameExe);
+        WriteEnvBlock(ni, c);
+        prog.Report((100, "Installée."));
+        return ni;
+    }
+
+    // Reporte les valeurs de l'ancien options.ini sur les cles que le nouveau connait.
+    static void MergeOptions(string oldIni, string newIni)
+    {
+        if (!File.Exists(oldIni) || !File.Exists(newIni)) return;
+        var old = new Dictionary<string, string>();
+        foreach (var l in File.ReadAllLines(oldIni))
+        {
+            var t = Regex.Replace(l, "[;#].*$", "").Trim();
+            if (t.Contains("=")) { var kv = t.Split(new[] { '=' }, 2); old[kv[0].Trim()] = kv[1].Trim(); }
+        }
+        var lines = File.ReadAllLines(newIni);
+        for (int n = 0; n < lines.Length; n++)
+        {
+            var m = Regex.Match(lines[n], @"^\s*([a-z_]+)\s*=");
+            if (m.Success && old.TryGetValue(m.Groups[1].Value, out var v)) lines[n] = $"{m.Groups[1].Value} = {v}";
+        }
+        File.WriteAllLines(newIni, lines);
+    }
+
+    // ---- Lancement et etat du jeu
+    public static Process Launch(Install i, bool seriesS)
+    {
+        var psi = new ProcessStartInfo("powershell.exe",
+            $"-NoProfile -ExecutionPolicy Bypass -File \"{i.LaunchPs1}\"" + (seriesS ? " -SeriesS" : ""))
+        {
+            WorkingDirectory = i.Dir,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        return Process.Start(psi);
+    }
+
+    public static Process[] Larps() => Process.GetProcessesByName("larp");
+
+    public static async Task CloseGame()
+    {
+        foreach (var p in Larps())
+        {
+            try
+            {
+                p.CloseMainWindow();
+                if (!await Task.Run(() => p.WaitForExit(15000))) p.Kill();
+            }
+            catch { }
+        }
+    }
+
+    // Lit la fin du log en cours pour dire ou en est le jeu.
+    // Lecture incrementale : seuls les octets ajoutes depuis la derniere fois sont lus.
+    public class LogState { public string File; public long Pos; public bool Ready; public string Pad; }
+
+    public static void ReadLog(Install i, LogState st)
+    {
+        var p = Path.Combine(i.LogsDir, "play.log.err");
+        if (st.File != p) { st.File = p; st.Pos = 0; st.Ready = false; st.Pad = null; }
+        if (!File.Exists(p)) return;
+        try
+        {
+            using var fs = new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (fs.Length < st.Pos) { st.Pos = 0; st.Ready = false; st.Pad = null; }
+            if (fs.Length == st.Pos) return;
+            fs.Seek(st.Pos, SeekOrigin.Begin);
+            var buf = new byte[fs.Length - st.Pos];
+            int got = fs.Read(buf, 0, buf.Length);
+            var nl = Array.LastIndexOf(buf, (byte)'\n', got - 1);
+            if (nl < 0) return;
+            st.Pos += nl + 1;
+            var s = Encoding.UTF8.GetString(buf, 0, nl + 1);
+            if (s.Contains("render phases are built")) st.Ready = true;
+            var m = Regex.Matches(s, @"host pads: connected: (.+?) slot=");
+            if (m.Count > 0) st.Pad = m[m.Count - 1].Groups[1].Value;
+        }
+        catch { }
+    }
+}

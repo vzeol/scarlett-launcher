@@ -1,0 +1,46 @@
+# Scarlett Launcher
+
+Petit launcher Windows pour lancer un jeu moderne en monde ouvert (build Xbox Series « Scarlett ») sur PC avec [larp](https://github.com/larpcity/larp), la couche de compatibilité qui fait tourner le jeu.
+
+Une seule fenêtre : **Jouer**, **mises à jour** de larp, **réglages**. Aucun fichier du jeu n'est inclus : il faut sa propre copie.
+
+![icône](scarlett.ico)
+
+## Ce qu'il fait
+
+- **Jouer / Fermer le jeu**, avec l'état en direct (préparation des shaders, manette détectée).
+- **Carte graphique détectée** (AMD / NVIDIA) : la bonne version de larp est prise sur les releases officielles.
+- **Mises à jour à côté** : chaque version de larp s'installe dans son propre dossier (empreinte SHA-256 vérifiée), avec les saves, les réglages et le chemin du jeu reportés. On revient à une version précédente en un clic.
+- **Préréglages** Bas / Moyen / Élevé / Ultra / Personnalisé, construits uniquement sur les réglages testés par larp.
+- **Tous les réglages du menu F10** de larp (image, fluidité, rendu, affichage), lus depuis les descriptions que larp écrit lui-même : les nouvelles options apparaissent toutes seules. Les réglages non testés ne sont pas proposés.
+- **Options de larp** : manette seule, icônes PlayStation / Xbox, vibrations des gâchettes DualSense, un cœur par processeur console, compilation des shaders, écrites dans un bloc de `bin\launch.ps1` (l'original est sauvegardé).
+- **Aucun chemin en dur** : on sélectionne l'exécutable du jeu ; la config (`launcher.json`) reste à côté de l'exe, en chemins relatifs.
+- Mettre ses saves de côté pour recommencer une partie (déplacées, jamais supprimées).
+
+## Compiler
+
+Windows 10/11 avec .NET Framework 4.8 (déjà présent) et le compilateur C# de Visual Studio Build Tools 2022 :
+
+```
+build.cmd
+```
+
+Produit `Scarlett Launcher.exe`, un seul fichier. `make-icon.ps1` redessine `scarlett.ico`.
+
+Vérifier l'interface sans l'afficher : `"Scarlett Launcher.exe" --capture <dossier>` enregistre chaque page en PNG.
+
+## Installation
+
+Mettre l'exe dans son propre dossier, à côté des dossiers de larp :
+
+```
+D:\Jeux\
+  Scarlett Launcher\Scarlett Launcher.exe
+  larp v1.2.4-amd\        (une version de larp : bin\larp.exe, data\, cache\…)
+```
+
+Au premier lancement, choisir l'exécutable du jeu dans les réglages ; le dossier des versions de larp se change aussi là.
+
+## Licence
+
+Code du launcher : MIT. larp est un projet séparé, sous sa propre licence.
