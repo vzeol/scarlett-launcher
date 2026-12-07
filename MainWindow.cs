@@ -499,11 +499,25 @@ public partial class MainWin : Window
         st.Text = "Prêt  ·  jeu trouvé" + PlaytimeText() + warn;
     }
 
+    // Jeu lance : tout ce qui modifie la version ou ses reglages est verrouille jusqu'a sa fermeture
+    // (onglets de reglages, menu des versions, installation). On peut toujours regarder.
+    TextBlock freezeNote;
+    void Freeze(bool r)
+    {
+        foreach (var p in new FrameworkElement[] { gamePanel, keysPanel, launcherPanel, F<Button>("VerBtn"), F<StackPanel>("UpdHead") })
+            if (p != null) { p.IsEnabled = !r; p.Opacity = r ? 0.5 : 1; }
+        if (r || !busy) F<Button>("UpdInstall").IsEnabled = !r;
+        if (freezeNote != null) freezeNote.Visibility = r ? Visibility.Visible : Visibility.Collapsed;
+        var vb = F<Button>("VerBtn");
+        vb.ToolTip = r ? "Ferme le jeu pour changer de version." : null;
+        ToolTipService.SetShowOnDisabled(vb, true);
+    }
+
     void Tick()
     {
         bool r = Running;
         if (r || r != wasRunning) RefreshPlay();
-        if (r != wasRunning) { OnRunningChanged(r); wasRunning = r; RefreshSettings(); RebuildGame(); RebuildKeys(); }
+        if (r != wasRunning) { OnRunningChanged(r); wasRunning = r; RefreshSettings(); RebuildGame(); RebuildKeys(); Freeze(r); }
         if (F<FrameworkElement>("Journal").Visibility == Visibility.Visible && r) RefreshJournal(false);
     }
 
@@ -826,6 +840,13 @@ public partial class MainWin : Window
         tabDesc = Muted("", setPanel, 2);
         tabDesc.TextWrapping = TextWrapping.Wrap;
         tabDesc.Margin = new Thickness(0, 2, 0, 10);
+        freezeNote = new TextBlock
+        {
+            Text = "🔒  Le jeu est lancé : les réglages sont verrouillés jusqu'à sa fermeture. Pour changer quelque chose en jouant, utilise F10 dans le jeu.",
+            FontSize = 13, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12), Visibility = Visibility.Collapsed,
+            Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0xB4, 0x54)),
+        };
+        setPanel.Children.Add(freezeNote);
         SetTabDesc("game");
         setPanel.Children.Add(gamePanel);
         setPanel.Children.Add(keysPanel);
@@ -875,7 +896,7 @@ public partial class MainWin : Window
         Section("MANETTE");
         Row("pad", "Manette uniquement", "Clavier et souris désactivés en jeu", v => { cfg.PadOnly = v; cfg.Save(); });
         Muted("Icônes des boutons", panel, 2);
-        Pills("prompts", new[] { ("auto", "Auto"), ("playstation", "PlayStation"), ("xbox", "Xbox") }, id => { cfg.Prompts = id; cfg.Save(); });
+        Pills("prompts", new[] { ("auto", "Auto"), ("playstation", "PlayStation"), ("xbox", "Xbox"), ("keys", "Clavier") }, id => { cfg.Prompts = id; cfg.Save(); });
         Row("rumble", "Vibrations dans les gâchettes", "DualSense : les vibrations du jeu passent aussi dans L2 / R2", v => { cfg.TriggerRumble = v; cfg.Save(); });
 
         Section("PERFORMANCE");
@@ -964,7 +985,7 @@ public partial class MainWin : Window
         if (f10Panel == null) return;
         f10Panel.Children.Clear();
         bool run = Running;
-        gameNote.Text = run ? "Le jeu est lancé : ferme-le pour modifier ces réglages (ou utilise F10 en jeu)." : "";
+        gameNote.Text = "";
         f10Panel.IsEnabled = !run;
         if (cur == null) return;
 

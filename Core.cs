@@ -25,7 +25,7 @@ namespace ScarlettLauncher;
 public static class SelfUpdate
 {
     // A changer a chaque release (tag GitHub "v" + cette valeur).
-    public const string VersionText = "1.4.4";
+    public const string VersionText = "1.4.5";
     public const string Repo = "vzeol/scarlett-launcher";
 
     public static Version Current => typeof(SelfUpdate).Assembly.GetName().Version;
@@ -367,6 +367,8 @@ public static class Ops
     public const string BlockStart = "# >>> Scarlett Launcher (ecrit par le launcher, modifier dans le launcher)";
     public const string BlockEnd = "# <<< Scarlett Launcher";
 
+    static readonly string[] Managed = { "LARP_PRELOAD_THREADS", "LARP_DS_TRIGGER_RUMBLE", "LARP_PIPELINE_WAIT_MS", "LARP_CONTROLS", "LARP_PROMPTS", "LARP_CORES" };
+
     public static Dictionary<string, string> EnvFor(Config c)
     {
         var e = new Dictionary<string, string>();
@@ -390,7 +392,7 @@ public static class Ops
         c.TriggerRumble = env.ContainsKey("LARP_DS_TRIGGER_RUMBLE");
         c.PipelineWait = env.ContainsKey("LARP_PIPELINE_WAIT_MS");
         c.PadOnly = env.TryGetValue("LARP_CONTROLS", out v) && v == "pad";
-        c.Prompts = env.TryGetValue("LARP_PROMPTS", out v) && (v == "playstation" || v == "xbox") ? v : "auto";
+        c.Prompts = env.TryGetValue("LARP_PROMPTS", out v) && (v == "playstation" || v == "xbox" || v == "keys") ? v : "auto";
         c.CoresTitle = env.TryGetValue("LARP_CORES", out v) && v == "title";
     }
 
@@ -421,7 +423,13 @@ public static class Ops
         if (at < 0) at = outl.FindIndex(l => l.StartsWith("$p = Start-Process"));
         if (at < 0) throw new Exception("launch.ps1 de cette version a une forme inconnue : reglages non appliques.");
         var block = new List<string> { BlockStart };
-        foreach (var kv in EnvFor(c)) block.Add($"$env:{kv.Key} = '{kv.Value}'");
+        var env = EnvFor(c);
+        foreach (var kv in env) block.Add($"$env:{kv.Key} = '{kv.Value}'");
+        // Le launcher a le dernier mot sur ce qu'il gere : une ligne laissee plus haut dans launch.ps1
+        // (par un guide, une ancienne install...) ne doit pas remettre, par exemple, "manette uniquement"
+        // alors que l'interrupteur est coupe. Le bloc est place apres ces lignes, donc il passe devant.
+        foreach (var k in Managed.Where(k => !env.ContainsKey(k)))
+            block.Add(k == "LARP_PROMPTS" ? "$env:LARP_PROMPTS = 'auto'" : $"Remove-Item env:{k} -ErrorAction SilentlyContinue");
         block.Add(BlockEnd);
         outl.InsertRange(at, block);
         var result = string.Join(nl, outl);

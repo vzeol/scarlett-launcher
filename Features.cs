@@ -447,7 +447,6 @@ public partial class MainWin
         if (cur == null) return;
         bool run = Running;
         Target = keysPanel;
-        if (run) { var n = Muted("Le jeu est lancé : ferme-le pour changer les touches (ou utilise F10 → Controls en jeu).", keysPanel, 0); n.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0xB4, 0x54)); }
         var body = new StackPanel { IsEnabled = !run };
         keysPanel.Children.Add(body);
         Target = body;
@@ -456,15 +455,31 @@ public partial class MainWin
         var example = Path.Combine(cur.Dir, "controls.example.ini");
         string Get(string k) => File.Exists(file) ? Ops.ReadFlat(file, k) : Ops.ReadFlat(example, k);
 
+        // Clavier AZERTY encore en W A S D : on le signale tout en haut.
+        if (IsAzerty() && string.Equals(Get("move_up"), "W", StringComparison.OrdinalIgnoreCase) && string.Equals(Get("move_left"), "A", StringComparison.OrdinalIgnoreCase))
+        {
+            Section("CLAVIER AZERTY");
+            var az = Muted("Ton clavier est en AZERTY, mais larp est réglé pour un clavier QWERTY : pour avancer, il faut appuyer sur W. "
+                + "Ce bouton passe les déplacements en Z Q S D ; viser et se mettre à couvert, qui étaient sur Z et Q, passent sur W et A.", body, 0);
+            az.TextWrapping = TextWrapping.Wrap;
+            az.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0xB4, 0x54));
+            var aw = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+            body.Children.Add(aw);
+            SmallBtn("Passer en Z Q S D (AZERTY)", ApplyAzerty, aw);
+        }
+
         Section("SOURIS ET CAMÉRA");
         foreach (var o in ControlOptions()) GameRow(o);
         foreach (var o in MoreControlOptions()) if (keysMore) GameRow(o);
 
         // Touches en double : signalees en orange.
         var used = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
-        foreach (var a in KeyActions)
-            foreach (var k in (Get(a.key) ?? "").Split(',').Select(x => x.Trim()).Where(x => x != ""))
-                (used.TryGetValue(k, out var l) ? l : used[k] = new List<string>()).Add(a.label);
+        // Les touches "glisser un stick" (enigmes) ne sont pas affichees mais comptent : larp donne
+        // un bouton de souris a une seule action, elles peuvent donc voler celui d'une autre.
+        var hidden = new[] { ("", "left_stick_drag", "Énigmes : glisser le stick gauche"), ("", "right_stick_drag", "Énigmes : glisser le stick droit") };
+        foreach (var a in KeyActions.Concat(hidden))
+            foreach (var k in (Get(a.Item2) ?? "").Split(',').Select(x => x.Trim()).Where(x => x != ""))
+                (used.TryGetValue(k, out var l) ? l : used[k] = new List<string>()).Add(a.Item3);
 
         var profile = Get("profile");
         foreach (var grp in new[] { "DÉPLACEMENTS", "ACTIONS", "MENUS", "PLUS" })
@@ -510,6 +525,47 @@ public partial class MainWin
         yield return Opt("lmb_melee", "0", "0", "1");
     }
 
+    // ---- AZERTY : larp lit les touches par la lettre imprimee (GetAsyncKeyState), et ses touches
+    // d'origine sont faites pour un clavier QWERTY (W A S D). On propose d'echanger W<->Z et A<->Q
+    // partout : avancer = Z, gauche = Q, et ce qui etait sur Z / Q (viser, couvert) passe sur W / A,
+    // aux memes places sous les doigts.
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    static extern bool GetKeyboardLayoutName(StringBuilder klid);
+
+    static bool IsAzerty()
+    {
+        try
+        {
+            var sb = new StringBuilder(9);
+            if (!GetKeyboardLayoutName(sb)) return false;
+            // Francais (France), Belge (point), Belge (virgule).
+            return new[] { "0000040C", "0000080C", "0001080C" }.Contains(sb.ToString().ToUpperInvariant());
+        }
+        catch { return false; }
+    }
+
+    static string SwapAzerty(string v) => string.Join(", ", v.Split(',').Select(x => x.Trim()).Where(x => x != "").Select(x => x.ToUpperInvariant() switch
+    {
+        "W" => "Z", "Z" => "W", "A" => "Q", "Q" => "A", _ => x,
+    }));
+
+    void ApplyAzerty()
+    {
+        if (cur == null || Running) return;
+        try
+        {
+            EnsureControlsFile(KeysFile);
+            foreach (var a in KeyActions)
+            {
+                var v = Ops.ReadFlat(KeysFile, a.key);
+                if (!string.IsNullOrWhiteSpace(v)) Ops.WriteFlat(KeysFile, a.key, SwapAzerty(v));
+            }
+            Ops.WriteFlat(KeysFile, "profile", "custom");
+        }
+        catch (Exception ex) { Error(ex.Message); }
+        RebuildKeys();
+    }
+
     void KeyRow(string key, string label, string val, string warn)
     {
         var g = new Grid { Margin = new Thickness(0, 2, 0, 6) };
@@ -536,6 +592,20 @@ public partial class MainWin
             try
             {
                 EnsureControlsFile(KeysFile);
+                // Touche deja prise par une autre action : elles echangent (l'autre recoit l'ancienne touche),
+                // comme dans les menus des jeux. Sans ancienne touche, l'autre action perd seulement celle-ci.
+                var oldFirst = (old ?? "").Split(',').Select(x => x.Trim()).FirstOrDefault(x => x != "");
+                foreach (var a in KeyActions.Where(x => x.key != key))
+                {
+                    var v = Ops.ReadFlat(KeysFile, a.key);
+                    if (string.IsNullOrWhiteSpace(v)) continue;
+                    var parts = v.Split(',').Select(x => x.Trim()).Where(x => x != "").ToList();
+                    if (string.Equals(oldFirst, name, StringComparison.OrdinalIgnoreCase)) break; // meme touche qu'avant : rien a faire
+                    if (!parts.Any(x => x.Equals(name, StringComparison.OrdinalIgnoreCase))) continue;
+                    parts = parts.Select(x => x.Equals(name, StringComparison.OrdinalIgnoreCase) ? oldFirst : x).Where(x => !string.IsNullOrEmpty(x)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                    if (parts.Count == 0) continue; // ne jamais laisser une action sans touche : le doublon reste signale
+                    Ops.WriteFlat(KeysFile, a.key, string.Join(", ", parts));
+                }
                 Ops.WriteFlat(KeysFile, key, name);
                 Ops.WriteFlat(KeysFile, "profile", "custom");
             }
