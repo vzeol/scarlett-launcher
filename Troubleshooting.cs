@@ -259,32 +259,41 @@ public partial class MainWin
     async Task ProposeCrashFix(LarpCrash crash)
     {
         var install = cur;
-        if (install == null || !triedRepairs.Add(install.Dir + "|" + (IsDeviceCrash(crash.Kind) ? "device" : crash.Kind.ToString()))) return;
+        if (install == null) return;
+        if (askOpen) { pendingProposal = crash; return; } // une autre fenetre est ouverte : on propose juste apres
+        if (!triedRepairs.Add(install.Dir + "|" + (IsDeviceCrash(crash.Kind) ? "device" : crash.Kind.ToString()))) return;
         var (text, apply) = CrashFixPlan(crash, install, gpu, Vendor);
+        // Cause inconnue et rien a proposer (ou jeu ferme de force) : la ligne de l'accueil suffit, pas de fenetre.
+        if (apply.Count == 0 && (crash.Kind == CrashKind.Unknown || lastRun?.ForcedClose == true)) return;
         var buttons = apply.Count == 0 ? new[] { "Voir le dépannage", "Fermer" } : new[] { "Appliquer la solution", "Voir le détail", "Plus tard" };
+        crashAsked = true;
         int pick = Ask("Le jeu s’est arrêté", text, buttons);
         if (apply.Count == 0) { if (pick == 0) OpenTroubleshooting(); return; }
         if (pick == 1) { OpenTroubleshooting(); return; }
         if (pick != 0 || cur != install || Running || busy) return;
 
         var done = new List<string>();
+        bool failed = false;
         foreach (var step in apply)
         {
-            try { var r = await step(); if (!string.IsNullOrEmpty(r)) done.Add(r); }
-            catch (Exception ex) { done.Add("Une étape n’a pas pu être appliquée : " + ex.Message); }
+            // L'autorisation de Windows peut prendre du temps : on reverifie avant chaque etape.
+            if (cur != install || Running || busy) { failed = true; done.Add("Arrêté : le jeu a été relancé ou la version a changé entre-temps."); break; }
+            try { var (ok, msg) = await step(); if (!ok) failed = true; if (!string.IsNullOrEmpty(msg)) done.Add(msg); }
+            catch (Exception ex) { failed = true; done.Add("Une étape n’a pas pu être appliquée : " + ex.Message); }
         }
-        lastRepair = done.Count == 0 ? "Ces réglages étaient déjà en place." : string.Join("\n", done) + "\nRelance le jeu pour essayer.";
+        lastRepair = done.Count == 0 ? "Ces réglages étaient déjà en place." : string.Join("\n", done) + (failed ? "" : "\nRelance le jeu pour essayer.");
         RefreshAll();
         if (hardwarePanel.IsVisible) ShowCrashDiagnosis();
-        Ask("Solution appliquée", lastRepair, "OK");
+        Ask(failed ? "Solution appliquée en partie" : "Solution appliquée", lastRepair, "OK");
     }
 
     // Texte de la fenetre et etapes a appliquer, selon la cause et la carte graphique detectee.
-    (string text, List<Func<Task<string>>> apply) CrashFixPlan(LarpCrash crash, Install install, GpuInfo g, string vendor)
+    (string text, List<Func<Task<(bool ok, string msg)>>> apply) CrashFixPlan(LarpCrash crash, Install install, GpuInfo g, string vendor)
     {
         double vram = Math.Round(g.VramGb);
         var steps = new List<string>();
-        var apply = new List<Func<Task<string>>>();
+        var apply = new List<Func<Task<(bool ok, string msg)>>>();
+        Func<string, Task<(bool, string)>> Done = m => Task.FromResult((true, m));
         string cause;
 
         if (IsDeviceCrash(crash.Kind))
@@ -294,13 +303,17 @@ public partial class MainWin
             {
                 int mb = HardwareFixes.NvidiaShaderHeap(g);
                 steps.Add($"donner {mb:N0} Mo au profil de shaders NVIDIA de larp (Windows te demandera l’autorisation) ;");
-                apply.Add(async () => await SetShaderHeap(mb, false));
+                apply.Add(async () =>
+                {
+                    var r = await SetShaderHeap(mb, false);
+                    return r != null && r.StartsWith("Profil NVIDIA réglé") ? (true, r) : (false, r ?? "Profil NVIDIA non modifié : réessaie depuis Réglages → Dépannage, jeu fermé.");
+                });
             }
             int limit = HardwareFixes.StreamingLimit(g);
-            if (limit > 0 && (vendor == "nvidia" || vendor == "amd"))
+            if (limit > 0 && (vendor == "nvidia" || vendor == "amd") && NeedsMemoryFix(install, limit))
             {
                 steps.Add($"passer en mode Series S avec un streaming limité à {limit:N0} Mo, plus léger pour les {vram} Go de ta carte ;");
-                apply.Add(() => Task.FromResult(ApplySafeMemoryFix(limit)));
+                apply.Add(() => Done(ApplySafeMemoryFix(limit)));
             }
             if (vendor == "amd" && steps.Count == 0)
                 cause += "\n\nSur AMD, le guide conseille d’essayer la dernière version de test de larp et de mettre le cache de côté après un changement de pilote. Les deux se font dans Réglages → Dépannage.";
@@ -308,35 +321,35 @@ public partial class MainWin
         else if (crash.Kind == CrashKind.WaterTarget)
         {
             cause = "La carte graphique n’avait plus assez de mémoire.";
-            if (vram >= 6 && vram <= 8)
+            if (vram >= 6 && vram <= 8 && NeedsMemoryFix(install, 2000))
             {
                 steps.Add("passer en mode Series S avec un streaming limité à 2 000 Mo ;");
-                apply.Add(() => Task.FromResult(ApplySafeMemoryFix(2000)));
+                apply.Add(() => Done(ApplySafeMemoryFix(2000)));
             }
         }
         else if (crash.Kind == CrashKind.Resolution)
         {
             cause = "Cette version de larp n’accepte pas la résolution choisie.";
             steps.Add("remettre la résolution par défaut ;");
-            apply.Add(() => Task.FromResult(TryRemoveSetting(install.SettingsIni, "resolution") ? "Résolution par défaut rétablie." : null));
+            apply.Add(() => Done(TryRemoveSetting(install.SettingsIni, "resolution") ? "Résolution par défaut rétablie." : null));
         }
         else if (crash.Kind == CrashKind.BadOptions && crash.Evidence == "game_dir")
         {
             cause = "Un ancien réglage du chemin du jeu dans options.ini empêche le démarrage.";
             steps.Add("retirer ce réglage : le launcher indique déjà le jeu à larp ;");
-            apply.Add(() => Task.FromResult(TryRemoveSetting(Path.Combine(install.Dir, "options.ini"), "game_dir") ? "Ancien chemin du jeu retiré." : null));
+            apply.Add(() => Done(TryRemoveSetting(Path.Combine(install.Dir, "options.ini"), "game_dir") ? "Ancien chemin du jeu retiré." : null));
         }
         else if (crash.Kind == CrashKind.SeriesSNative && cfg.SeriesS && cfg.Upscale == "native")
         {
             cause = "Le mode d’image « natif » plante en mode Series S.";
             steps.Add("passer l’upscaler en Qualité ;");
-            apply.Add(() => { cfg.Upscale = "quality"; Custom(); return Task.FromResult("Upscaler en Qualité."); });
+            apply.Add(() => { cfg.Upscale = "quality"; Custom(); return Done("Upscaler en Qualité."); });
         }
         else cause = Help[crash.Kind].title + ".";
 
         string text = cause + (steps.Count == 0
             ? (cause.Contains("Dépannage") ? "" : "\n\nRien à corriger automatiquement. Les pistes de larp pour ce cas sont dans Réglages → Dépannage.")
-            : "\n\nLe guide de larp conseille de :\n" + string.Join("\n", steps.Select(x => "•  " + x)).TrimEnd(';', ' ') + ".\n\nTes réglages actuels sont sauvegardés avant le changement.");
+            : "\n\nLe guide de larp conseille de :\n" + string.Join("\n", steps.Select(x => "•  " + x)).TrimEnd(';', ' ') + ".\n\nTu pourras changer ces réglages ensuite dans Réglages → Graphismes.");
         return (text, apply);
     }
 
@@ -505,6 +518,16 @@ public partial class MainWin
                 repairStatus.Text = "Test annulé.";
                 RefreshTroubleshooting();
             }, actions);
+    }
+
+    bool crashAsked;
+    LarpCrash pendingProposal;
+
+    // Series S et streaming deja en place : rien a proposer de ce cote.
+    bool NeedsMemoryFix(Install install, int limit)
+    {
+        try { return !cfg.SeriesS || cfg.Upscale == "native" || HardwareFixes.NeedsLowerBudget(Ops.ReadFlat(Path.Combine(install.Dir, "options.ini"), "stream_budget"), limit, out _); }
+        catch { return true; }
     }
 
     static bool IsDeviceCrash(CrashKind kind) => kind == CrashKind.DeviceRemoved || kind == CrashKind.DeviceHung;

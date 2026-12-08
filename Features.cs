@@ -87,7 +87,7 @@ public partial class MainWin
             cur != null, cur != null ? null : "Installer larp", async () => { cameFromSetup = true; Show("Upd"); await CheckUpdates(); });
 
         bool presetOk = new[] { "bas", "moyen", "eleve", "ultra" }.Contains(cfg.Preset);
-        var card = StepCard(p, 4, "Qualité graphique", $"Conseillé pour ton PC ({PcProfile.RecommendReason(gpu, cpu, Pc)}). Tu pourras affiner plus tard.", presetOk);
+        var card = StepCard(p, 4, "Qualité graphique", $"Le préréglage marqué « recommandé » convient à ton PC ({PcProfile.RecommendReason(gpu, cpu, Pc)}). Tu pourras affiner plus tard.", presetOk);
         var w = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
         foreach (var (id, label) in new[] { ("bas", "Bas"), ("moyen", "Moyen"), ("eleve", "Élevé"), ("ultra", "Ultra") })
         {
@@ -295,6 +295,17 @@ public partial class MainWin
             }
             catch { }
             RefreshAll();
+        }
+        else if (cur != null && !Ops.NotLaunched(cur))
+        {
+            // Fin de partie : un prereglage choisi pendant la partie est ecrit maintenant ; sinon on reprend
+            // ce que le joueur a change dans F10 (le launcher ne le remettra pas a l'ancienne valeur).
+            try
+            {
+                if (presetChangedWhileRunning && Ops.PresetIds.Contains(cfg.Preset)) { Ops.ApplyGraphics(cur, cfg, Vendor); ApplyPresetExtras(); }
+                else { Ops.ReadGraphicsInto(cur, cfg); cfg.Save(); }
+            }
+            catch { }
         }
         presetPending = false; picturePending = null;
         if (sessionStart is DateTime t && sessionFolder != null)
@@ -925,7 +936,8 @@ public partial class MainWin
     {
         int result = -1;
         var w = MakeAsk(title, text, buttons, n => result = n);
-        w.ShowDialog();
+        askOpen = true;
+        try { w.ShowDialog(); } finally { askOpen = false; }
         return result;
     }
 

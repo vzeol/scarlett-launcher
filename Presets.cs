@@ -22,7 +22,14 @@ public class PcProfile
     {
         var p = new PcProfile();
         try { var m = new MemoryStatus(); if (GlobalMemoryStatusEx(m)) p.RamGb = m.Total / 1073741824.0; } catch { }
-        try { p.Laptop = GetSystemPowerStatus(out var s) && s.BatteryFlag != 128 && s.BatteryFlag != 255; } catch { }
+        // Type de boitier (portable, notebook, convertible...) plutot que la batterie : un onduleur USB en a une aussi.
+        try
+        {
+            using var q = new System.Management.ManagementObjectSearcher("select ChassisTypes from Win32_SystemEnclosure");
+            foreach (var o in q.Get())
+                if (o["ChassisTypes"] is ushort[] types && types.Any(t => t is 8 or 9 or 10 or 14 or 31 or 32)) p.Laptop = true;
+        }
+        catch { }
         if (Regex.IsMatch(gpu?.Name ?? "", @"Laptop|Mobile|\d{3,4}M\b", RegexOptions.IgnoreCase)) p.Laptop = true;
         try { ReadRamSpeed(p); } catch { }
         try { p.PageFileIssue = CheckPageFile(p.RamGb); } catch { }
@@ -33,7 +40,7 @@ public class PcProfile
     public static int CpuTier(CpuInfo cpu, bool laptop)
     {
         string n = cpu?.Name ?? "";
-        if (Regex.IsMatch(n, "X3D", RegexOptions.IgnoreCase)) return 2;
+        if (Regex.IsMatch(n, "X3D", RegexOptions.IgnoreCase)) return laptop ? 1 : 2;
         if (cpu != null && cpu.CoresDetected && cpu.Cores < 6) return 0;
         if (Regex.IsMatch(n, @"Xeon|Pentium|Celeron|Athlon|FX-", RegexOptions.IgnoreCase)) return 0;
         var amd = Regex.Match(n, @"Ryzen\s+\d+\s+(?:PRO\s+)?(\d)(\d)\d\d", RegexOptions.IgnoreCase);
@@ -48,7 +55,8 @@ public class PcProfile
         if (intel.Success)
         {
             string num = intel.Groups[1].Value;
-            int gen = num.Length == 5 ? int.Parse(num.Substring(0, 2)) : num[0] - '0';
+            // i7-12700K -> 12 ; i5-9600K -> 9 ; portables i5-1135G7, i7-1260P -> 11, 12.
+            int gen = num.Length == 5 || num[0] == '1' ? int.Parse(num.Substring(0, 2)) : num[0] - '0';
             if (gen <= 9) return 0;
             if (laptop) return 1;
             return gen >= 13 ? 2 : 1;
@@ -83,10 +91,10 @@ public class PcProfile
     public static int PresetStreaming(string preset, GpuInfo gpu)
     {
         if (gpu == null || gpu.IsIntegrated == true || (gpu.Vendor != "amd" && gpu.Vendor != "nvidia")) return 0;
-        double vram = Math.Round(gpu.VramGb);
-        if (vram <= 0 || vram > 12) return 0;
-        if (preset == "bas") return vram < 10 ? 2000 : 2500;
-        if (preset == "moyen") return 2500;
+        int guide = HardwareFixes.StreamingLimit(gpu); // 2500 sur 8-12 Go, 1500 sur 6-7 Go, 0 sinon
+        if (guide == 0) return 0;
+        if (preset == "bas") return Math.Min(guide, Math.Round(gpu.VramGb) < 10 ? 2000 : 2500);
+        if (preset == "moyen") return guide;
         return 0;
     }
 
@@ -123,7 +131,10 @@ public class PcProfile
         }
     }
 
-    public bool RamBelowRated => RamMts > 0 && RamMts + 200 < RamRatedMts;
+    // Prudent pour eviter les fausses alertes : pas sur portable (pas de XMP), seulement quand la RAM tourne
+    // a une vitesse standard de base (2133/2400/2666 en DDR4, 4800 en DDR5) bien en dessous de la prevue.
+    public bool RamBelowRated => !Laptop && RamMts > 0 && RamMts + 400 <= RamRatedMts
+        && (RamMts == 2133 || RamMts == 2400 || RamMts == 2666 || RamMts == 4800);
 
     // ---- Fichier d'echange : desactive ou trop petit = arret du jeu au demarrage (guide larp, WaterTarget).
     static string CheckPageFile(double ramGb)
@@ -156,14 +167,12 @@ public class PcProfile
     }
     [DllImport("kernel32.dll")] [return: MarshalAs(UnmanagedType.Bool)] static extern bool GlobalMemoryStatusEx([In, Out] MemoryStatus m);
 
-    [StructLayout(LayoutKind.Sequential)]
-    struct PowerStatus { public byte ACLineStatus, BatteryFlag, BatteryLifePercent, SystemStatusFlag; public int BatteryLifeTime, BatteryFullLifeTime; }
-    [DllImport("kernel32.dll")] [return: MarshalAs(UnmanagedType.Bool)] static extern bool GetSystemPowerStatus(out PowerStatus s);
 }
 
 public partial class MainWin
 {
     PcProfile pcProfile;
+    bool askOpen;
     System.Windows.Controls.Button autoPresetBtn;
     PcProfile Pc => pcProfile ??= PcProfile.Detect(gpu);
 
@@ -176,32 +185,74 @@ public partial class MainWin
         cfg.SeriesS = v.s; cfg.Upscale = v.up; cfg.Textures = v.tex; cfg.Preset = id;
         cfg.PresetExtras = true;
         cfg.Save();
+        if (Running) presetChangedWhileRunning = true;
         ApplyGraphicsNow();
     }
 
-    // Reglages en plus du prereglage (Bas et Moyen) : streaming plafonne et generation d'images coupee.
-    // Appliques une fois au choix du prereglage ; ensuite le joueur reste libre de les changer.
+    bool presetChangedWhileRunning;
+
+    // Reglages en plus du prereglage. Bas et Moyen : streaming plafonne et generation d'images coupee, une fois
+    // (ensuite le joueur reste libre). Le plafond pose par le launcher est ajuste ou retire si on change de
+    // prereglage, tant que personne d'autre n'y a touche. Jamais pendant une partie.
     void ApplyPresetExtras()
     {
-        if (!cfg.PresetExtras || cur == null) return;
-        if (cfg.Preset != "bas" && cfg.Preset != "moyen") { cfg.PresetExtras = false; cfg.Save(); return; }
+        if (!cfg.PresetExtras || cur == null || Running) return;
         try
         {
-            int limit = PcProfile.PresetStreaming(cfg.Preset, gpu);
             var options = Path.Combine(cur.Dir, "options.ini");
-            if (limit > 0 && HardwareFixes.NeedsLowerBudget(Ops.ReadFlat(options, "stream_budget"), limit, out _))
+            string now = Ops.ReadFlat(options, "stream_budget");
+            string key = cur.Dir + "|";
+            string mine = cfg.StreamBudgetOurs != null && cfg.StreamBudgetOurs.StartsWith(key) ? cfg.StreamBudgetOurs.Substring(key.Length) : null;
+            bool ours = mine != null && now == mine;
+            bool light = cfg.Preset == "bas" || cfg.Preset == "moyen";
+            int limit = light ? PcProfile.PresetStreaming(cfg.Preset, gpu) : 0;
+            if (limit > 0 && (ours || HardwareFixes.NeedsLowerBudget(now, limit, out _)))
+            {
+                if (!ours) cfg.StreamBudgetBefore = string.IsNullOrEmpty(now) ? "default" : now;
                 Ops.WriteFlat(options, "stream_budget", limit.ToString());
-            if (Running || Ops.NotLaunched(cur)) return; // reessaye au prochain lancement
-            Ops.WritePicture(cur.SettingsIni, new Dictionary<string, string> { ["frame_generation"] = "off" });
+                cfg.StreamBudgetOurs = key + limit;
+            }
+            else if (limit == 0 && ours)
+            {
+                Ops.WriteFlat(options, "stream_budget", string.IsNullOrEmpty(cfg.StreamBudgetBefore) ? "default" : cfg.StreamBudgetBefore);
+                cfg.StreamBudgetOurs = "";
+            }
+            if (light)
+            {
+                if (Ops.NotLaunched(cur)) { cfg.Save(); return; } // settings.ini pas encore cree : au prochain lancement
+                Ops.WritePicture(cur.SettingsIni, new Dictionary<string, string> { ["frame_generation"] = "off" });
+            }
             cfg.PresetExtras = false; cfg.Save();
         }
         catch (Exception ex) { Error(ex.Message); }
     }
 
+    // 1.5.2 : Bas et Moyen ont change. Qui avait l'ancien Bas ou Moyen passe au nouveau au lieu de tomber
+    // en « Personnalisé » sans comprendre pourquoi. Ecrit tout de suite dans settings.ini ; si le jeu tourne,
+    // on reessaie au prochain demarrage du launcher.
+    void MigrateOldPresets()
+    {
+        if (cfg.DefaultsVersion >= 2) return;
+        if (cfg.SeriesS && (cfg.Preset == "perso" || cfg.Preset == "bas" || cfg.Preset == "moyen"))
+        {
+            string id = cfg.Upscale == "performance" && cfg.Textures == "2 levels down" ? "bas"
+                      : cfg.Upscale == "balanced" && cfg.Textures == "1 level down" ? "moyen" : null;
+            if (id != null)
+            {
+                if (Running) return;
+                var v = Ops.PresetValues(id);
+                cfg.SeriesS = v.s; cfg.Upscale = v.up; cfg.Textures = v.tex; cfg.Preset = id;
+                if (cur != null && File.Exists(cur.SettingsIni))
+                    try { Ops.ApplyGraphics(cur, cfg, Vendor); } catch { return; }
+            }
+        }
+        cfg.DefaultsVersion = 2;
+    }
+
     // Premier lancement : prereglage choisi tout seul selon le PC.
     void AutoPresetIfNew()
     {
-        if (!cfg.IsNew || Ops.PresetIds.Contains(cfg.Preset)) return;
+        if (cfg.Preset != "") return; // "" = aucun reglage connu (pas de settings.ini a lire)
         var v = Ops.PresetValues(Recommended);
         cfg.SeriesS = v.s; cfg.Upscale = v.up; cfg.Textures = v.tex; cfg.Preset = Recommended; cfg.PresetExtras = true;
     }
@@ -209,8 +260,8 @@ public partial class MainWin
     void PcAdvice()
     {
         if (Pc.RamBelowRated)
-            Muted($"Ta RAM tourne à {Pc.RamMts} MT/s alors qu'elle est prévue pour {Pc.RamRatedMts} MT/s. Le profil XMP ou EXPO n'est sans doute pas activé dans le BIOS : larp dépend beaucoup du processeur et de la RAM, l'activer donne souvent plusieurs images par seconde. Le launcher ne change rien lui-même.", hardwareSuggestions, 8).TextWrapping = TextWrapping.Wrap;
+            Muted($"Ta RAM tourne à {Pc.RamMts} MT/s alors qu'elle est prévue pour {Pc.RamRatedMts} MT/s. Le profil XMP ou EXPO n'est peut-être pas activé dans le BIOS : si ton BIOS le permet, l'activer peut donner quelques images par seconde, car larp dépend beaucoup du processeur et de la RAM. Le launcher ne change rien lui-même.", hardwareSuggestions, 8).TextWrapping = TextWrapping.Wrap;
         if (Pc.PageFileIssue != null)
-            Muted(Pc.PageFileIssue + " Le guide de larp conseille de le laisser géré par Windows (ou au moins deux fois ta RAM) : sinon le jeu peut s'arrêter au démarrage. À régler dans Windows : Paramètres système avancés → Performances → Mémoire virtuelle. Le launcher ne change rien lui-même.", hardwareSuggestions, 8).TextWrapping = TextWrapping.Wrap;
+            Muted(Pc.PageFileIssue + " Le guide de larp conseille de le laisser géré par Windows (ou d'au moins 16 Go) : sinon le jeu peut s'arrêter au démarrage. À régler dans Windows : Paramètres système avancés → Performances → Mémoire virtuelle. Le launcher ne change rien lui-même.", hardwareSuggestions, 8).TextWrapping = TextWrapping.Wrap;
     }
 }

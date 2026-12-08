@@ -390,6 +390,7 @@ public partial class MainWin : Window
             }
         if (cur != null) Ops.ReadGraphicsInto(cur, cfg);
         if (cfg.Preset == "") AutoPresetIfNew();
+        MigrateOldPresets();
         cfg.Save();
         InitWindow();
         FixShortcut();
@@ -540,12 +541,18 @@ public partial class MainWin : Window
         if (r != wasRunning) { OnRunningChanged(r); wasRunning = r; RefreshSettings(); RebuildGame(); RebuildKeys(); Freeze(r); }
         if (F<FrameworkElement>("Journal").Visibility == Visibility.Visible && r) RefreshJournal(false);
         if (!r) _ = CollectCrash();
+        if (!r && pendingProposal != null && !askOpen && !busy) { var c = pendingProposal; pendingProposal = null; _ = ProposeCrashFix(c); }
     }
 
     async Task OnPlay()
     {
         if (nvProfileBusy) return;
-        if (!Running) await CollectCrash();
+        if (!Running)
+        {
+            crashAsked = false;
+            await CollectCrash();
+            if (crashAsked) return; // la fenetre apres crash vient de s'afficher : on ne lance pas dans la foulee
+        }
         if (Running)
         {
             await CloseGameNicely();
@@ -920,6 +927,7 @@ public partial class MainWin : Window
         {
             cfg.Gpu = id;
             gpu = GpuInfo.Select(gpuAdapters, id);
+            pcProfile = null;
             cfg.Save(); RefreshAll(); _ = CheckUpdates();
         });
 
@@ -963,6 +971,7 @@ public partial class MainWin : Window
     void Custom()
     {
         cfg.Preset = Ops.MatchPreset(cfg.SeriesS, cfg.Upscale, cfg.Textures);
+        if (Running) presetChangedWhileRunning = true;
         cfg.Save(); RefreshSettings(); RefreshHome();
     }
 
@@ -1211,17 +1220,19 @@ public partial class MainWin : Window
         if (run) Muted("Ferme le jeu pour changer de version.", versionList);
 
         SetPills("preset", cfg.Preset);
+        if (!run) presetChangedWhileRunning = false;
         presetDesc.Text = cfg.Preset switch
         {
-            "bas" => $"Series S, rendu à 33 % puis {UpscalerName}, textures deux crans plus bas, streaming limité et sans génération d'images. Le préréglage de performances de larp. Environ 22 à 30 i/s sur une carte de 8 Go.",
-            "moyen" => $"Series S, rendu à 50 % puis {UpscalerName}, textures un cran plus bas, streaming limité et sans génération d'images. Environ 25 i/s sur une carte de 12 Go.",
+            "bas" => $"Series S, rendu à 33 % puis {UpscalerName}, textures deux crans plus bas, {(PcProfile.PresetStreaming("bas", gpu) > 0 ? "streaming limité, " : "")}génération d'images coupée au départ. Le préréglage de performances de larp. Environ 22 à 30 i/s sur une carte de 8 Go.",
+            "moyen" => $"Series S, rendu à 50 % puis {UpscalerName}, textures un cran plus bas, {(PcProfile.PresetStreaming("moyen", gpu) > 0 ? "streaming limité, " : "")}génération d'images coupée au départ. Environ 25 i/s sur une carte de 12 Go.",
             "eleve" => $"Comme sur Xbox Series X : rendu à 67 % puis {UpscalerName}, textures pleines. Environ 30 i/s sur une carte de 16 Go avec un bon processeur.",
             "ultra" => $"Series X rendue en natif 100 % ({UpscalerName} en anticrénelage seul). Seulement pour les très grosses configurations.",
             "perso" => "Tes propres réglages, modifiés à la main.",
             _ => "Choisis un préréglage selon ton PC, tu pourras affiner ensuite.",
-        } + (cfg.Preset == Recommended ? "  Conseillé pour ton PC." : "")
-          + $"\nPour ton PC ({PcProfile.RecommendReason(gpu, cpu, Pc)}), le launcher conseille {Recommended switch { "bas" => "Bas", "moyen" => "Moyen", _ => "Élevé" }}."
-          + (run && Ops.PresetIds.Contains(cfg.Preset) ? "\nLe jeu est lancé : le préréglage s'appliquera au prochain lancement." : "")
+        } + (cfg.Preset == Recommended
+              ? $"\nRecommandé pour ton PC ({PcProfile.RecommendReason(gpu, cpu, Pc)})."
+              : $"\nPour ton PC ({PcProfile.RecommendReason(gpu, cpu, Pc)}), le launcher conseille {Recommended switch { "bas" => "Bas", "moyen" => "Moyen", _ => "Élevé" }}.")
+          + (run && presetChangedWhileRunning ? "\nLe jeu est lancé : ce préréglage s'appliquera au prochain lancement." : "")
           + (cur != null && Ops.NotLaunched(cur) && Ops.PresetIds.Contains(cfg.Preset) ? "\nCette version n'a pas encore été lancée : le préréglage s'appliquera après ta première partie." : "");
         autoPresetBtn.Visibility = cfg.Preset == Recommended ? Visibility.Collapsed : Visibility.Visible;
         SetPills("console", cfg.SeriesS ? "s" : "x");

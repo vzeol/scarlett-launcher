@@ -26,7 +26,7 @@ namespace ScarlettLauncher;
 public static class SelfUpdate
 {
     // A changer a chaque release (tag GitHub "v" + cette valeur).
-    public const string VersionText = "1.5.2";
+    public const string VersionText = "1.5.3";
     public const string Repo = "vzeol/scarlett-launcher";
 
     public static Version Current => typeof(SelfUpdate).Assembly.GetName().Version;
@@ -99,7 +99,9 @@ public class Config
     public string Gpu { get; set; } = "auto";          // auto | amd | nvidia
     public string Preset { get; set; } = "";           // bas | moyen | eleve | ultra | perso ("" = lire settings.ini)
     public bool SeriesS { get; set; }
-    public bool PresetExtras { get; set; }             // reglages en plus du prereglage encore a ecrire (streaming, generation d'images)
+    public bool PresetExtras { get; set; }
+    public string StreamBudgetOurs { get; set; } = "";  // "dossier|valeur" : plafond de streaming pose par le launcher
+    public string StreamBudgetBefore { get; set; } = ""; // valeur d'avant, remise si on quitte Bas / Moyen             // reglages en plus du prereglage encore a ecrire (streaming, generation d'images)
     public string Upscale { get; set; } = "quality";
     public string Textures { get; set; } = "full";
     public bool PadOnly { get; set; }
