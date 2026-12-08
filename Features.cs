@@ -257,8 +257,18 @@ public partial class MainWin
             sessionStart = DateTime.Now; sessionFolder = cur?.Folder;
             presetPending = cur != null && Ops.NotLaunched(cur);
             picturePending = presetPending ? Ops.ReadPictureRaw(cur.SettingsIni) : null;
+            if (cfg.DiscordStatus)
+            {
+                // Ligne legere : version + temps de jeu cumule sur cette version (le chrono de la partie, Discord l'affiche seul).
+                var h = cur != null && cfg.Playtime.TryGetValue(cur.Folder, out var mins) ? (int)(mins / 60) : 0;
+                var parts = new List<string>();
+                if (cur != null && cur.Tag != "") parts.Add("larp " + Regex.Replace(cur.Tag, @"^v|-.*$", ""));
+                if (h >= 1) parts.Add($"{h} h de jeu");
+                Presence.Start(string.Join(" · ", parts), DateTime.Now);
+            }
             return;
         }
+        Presence.Stop();
         // Premier lancement d'une version : larp vient de creer ses reglages, on y remet les choix faits avant
         // (ou le prereglage choisi s'il n'y en a pas).
         if (presetPending && cur != null && !Ops.NotLaunched(cur))
@@ -742,6 +752,8 @@ public partial class MainWin
         nvBtn = SmallBtn("Corriger les crashs « Device Lost » (NVIDIA)", NvProfile, t);
         Row("shortcut", "Raccourci sur le bureau", "Pour ouvrir le launcher sans aller le chercher. Suit le launcher si tu déplaces son dossier", v => { if (!SetShortcut(v)) RefreshExtras(); });
         Row("testver", "Me proposer aussi les versions bêta de larp", "Plus récentes mais parfois des bugs. Sinon seules les versions stables sont proposées. Toutes restent au choix dans la liste des versions", v => { cfg.TestVersions = v; cfg.Save(); _ = CheckUpdates(); });
+        if (Presence.Available)
+            Row("discord", "Afficher « Joue à Scarlett » sur Discord", "Pendant une partie, avec le temps de jeu. Marche avec l'appli Discord (ou Serein) ouverte sur ce PC", v => { cfg.DiscordStatus = v; cfg.Save(); });
         Row("autoupd", "Installer tout seul les mises à jour du launcher", "Au démarrage, jamais pendant une partie", v => { cfg.AutoUpdateLauncher = v; cfg.Save(); });
     }
 
@@ -755,6 +767,7 @@ public partial class MainWin
         switches["autoupd"].IsChecked = cfg.AutoUpdateLauncher;
         switches["shortcut"].IsChecked = HasShortcut;
         switches["testver"].IsChecked = cfg.TestVersions;
+        if (switches.ContainsKey("discord")) switches["discord"].IsChecked = cfg.DiscordStatus;
         syncing = false;
         nvBtn.Visibility = Vendor == "nvidia" ? Visibility.Visible : Visibility.Collapsed;
 

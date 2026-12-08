@@ -9,4 +9,4 @@ if exist scarlett.ico set ICON=-win32icon:scarlett.ico
  -r:%FW%\WPF\PresentationFramework.dll -r:%FW%\WPF\PresentationCore.dll -r:%FW%\WPF\WindowsBase.dll -r:%FW%\System.Xaml.dll ^
  -r:%FW%\System.Net.Http.dll -r:%FW%\System.IO.Compression.dll -r:%FW%\System.IO.Compression.FileSystem.dll ^
  -r:%FW%\System.Web.Extensions.dll -r:%FW%\System.Drawing.dll -r:%FW%\System.Windows.Forms.dll -r:%FW%\System.Core.dll ^
- -r:%FW%\Microsoft.VisualBasic.dll -r:%FW%\System.Management.dll -resource:larp-options-modele.ini,larp-options-modele.ini Core.cs MainWindow.cs Features.cs
+ -r:%FW%\Microsoft.VisualBasic.dll -r:%FW%\System.Management.dll -resource:larp-options-modele.ini,larp-options-modele.ini Core.cs MainWindow.cs Features.cs Presence.cs

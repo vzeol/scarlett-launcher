@@ -25,7 +25,7 @@ namespace ScarlettLauncher;
 public static class SelfUpdate
 {
     // A changer a chaque release (tag GitHub "v" + cette valeur).
-    public const string VersionText = "1.4.6";
+    public const string VersionText = "1.4.7";
     public const string Repo = "vzeol/scarlett-launcher";
 
     public static Version Current => typeof(SelfUpdate).Assembly.GetName().Version;
@@ -112,6 +112,7 @@ public class Config
     public bool WinMax { get; set; }
     public bool AutoUpdateLauncher { get; set; }
     public bool AutoBackup { get; set; } = true;
+    public bool DiscordStatus { get; set; } = true;
     public Dictionary<string, double> Playtime { get; set; } = new();
     public bool TestVersions { get; set; }
     public string IgnoredSelf { get; set; } = "";   // "Ignorer cette version" sur la fenetre de lancement
