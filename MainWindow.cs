@@ -52,11 +52,6 @@ public static class Program
                 w.SizeToContentForCapture();
                 await Task.Delay(300);
                 w.Capture(Path.Combine(args[1], "SetLauncher.png"));
-                w.ShowTab("keys");
-                await Task.Delay(300);
-                w.SizeToContentForCapture();
-                await Task.Delay(300);
-                w.Capture(Path.Combine(args[1], "SetKeys.png"));
                 a.Shutdown();
             };
             a.Run(w);
@@ -176,6 +171,7 @@ public partial class MainWin : Window
             <GradientStop Color='#FF4F8B' Offset='0'/><GradientStop Color='#FF7A5C' Offset='1'/></LinearGradientBrush></Button.Background>
         </Button>
         <TextBlock x:Name='Status' Foreground='#9A93A8' FontSize='13' HorizontalAlignment='Center' TextAlignment='Center' Margin='0,14,0,0' MaxWidth='440'/>
+        <TextBlock Foreground='#6F6880' FontSize='12' HorizontalAlignment='Center' TextAlignment='Center' Margin='0,10,0,0' MaxWidth='440' TextWrapping='Wrap' Text='En jeu, appuie sur F10 pour ouvrir le menu de larp : graphismes, touches du clavier, manette et plus.'/>
       </StackPanel>
       <Grid Grid.Row='1'>
         <Button x:Name='LogsBtn' Style='{StaticResource Link}' HorizontalAlignment='Left' Content='Journal et rapport de bug'/>
@@ -425,7 +421,7 @@ public partial class MainWin : Window
     {
         if (tabDesc == null) return;
         tabDesc.Text = id == "game"
-            ? "Ce que tu vois : qualité de l'image, fluidité et affichage. Les mêmes réglages que le menu F10 en jeu."
+            ? "Ce que tu vois : qualité de l'image, fluidité et affichage. Les mêmes réglages que le menu F10 en jeu, qui permet aussi de changer les touches, la manette et le reste en jouant."
             : id == "keys"
             ? "Les touches du clavier et de la souris, et la caméra à la souris. Les mêmes que F10 → Controls en jeu ; elles changent au prochain démarrage du jeu. Les boutons de la manette, eux, ne se changent pas."
             : "Ce qui fait marcher le jeu sur ton PC : carte graphique, emplacement du jeu, versions de larp, manette, performance, sauvegardes et mises à jour.";
@@ -495,7 +491,7 @@ public partial class MainWin : Window
         var err = Ops.CheckGame(cfg.GameExe);
         if (err != null) { play.Content = "Choisir le jeu"; st.Text = err; st.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x6B)); return; }
         play.Content = "▶  Jouer";
-        var warn = Vendor != "" && cur.Flavor != Vendor && Vendor != "intel" ? $"  ·  attention : version faite pour {(cur.Flavor == "amd" ? "AMD" : "NVIDIA")}" : "";
+        var warn = Vendor != "" && cur.Flavor != Vendor && cur.Flavor != "both" && Vendor != "intel" ? $"  ·  attention : version faite pour {(cur.Flavor == "amd" ? "AMD" : "NVIDIA")}" : "";
         st.Text = "Prêt  ·  jeu trouvé" + PlaytimeText() + warn;
     }
 
@@ -530,7 +526,7 @@ public partial class MainWin : Window
         }
         if (cur == null) { Show("Upd"); await CheckUpdates(); return; }
         if (Ops.CheckGame(cfg.GameExe) != null) { PickGame(); return; }
-        if (Vendor != "" && Vendor != "intel" && cur.Flavor != Vendor)
+        if (Vendor != "" && Vendor != "intel" && cur.Flavor != Vendor && cur.Flavor != "both")
         {
             var ok = MessageBox.Show($"Cette version est faite pour les cartes {(cur.Flavor == "amd" ? "AMD" : "NVIDIA")}, mais ta carte est {gpu.Name}.\n\nLancer quand même ?",
                 "Scarlett Launcher", MessageBoxButton.YesNo, MessageBoxImage.Warning);
@@ -836,7 +832,7 @@ public partial class MainWin : Window
         Target = setPanel;
         setPanel.Children.Add(new TextBlock { Text = "Réglages", FontSize = 24, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 10) });
         keysPanel = new StackPanel { Visibility = Visibility.Collapsed };
-        Pills("tab", new[] { ("game", "🖥  Graphismes"), ("keys", "⌨  Touches"), ("launcher", "🛠  Installation et outils") }, id => ShowTab(id));
+        Pills("tab", new[] { ("game", "🖥  Graphismes"), ("launcher", "🛠  Installation et outils") }, id => ShowTab(id));
         tabDesc = Muted("", setPanel, 2);
         tabDesc.TextWrapping = TextWrapping.Wrap;
         tabDesc.Margin = new Thickness(0, 2, 0, 10);

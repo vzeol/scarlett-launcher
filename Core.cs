@@ -1,4 +1,4 @@
-// Logique du launcher : config, carte graphique, installations larp, mises a jour, reglages.
+﻿// Logique du launcher : config, carte graphique, installations larp, mises a jour, reglages.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -25,7 +25,7 @@ namespace ScarlettLauncher;
 public static class SelfUpdate
 {
     // A changer a chaque release (tag GitHub "v" + cette valeur).
-    public const string VersionText = "1.4.5";
+    public const string VersionText = "1.4.6";
     public const string Repo = "vzeol/scarlett-launcher";
 
     public static Version Current => typeof(SelfUpdate).Assembly.GetName().Version;
@@ -255,7 +255,9 @@ public class Install
             if (File.Exists(bt)) i.Build = File.ReadLines(bt).FirstOrDefault() ?? "";
             var m = Regex.Match(i.Build, @"v\d+\.\d+\.\d+(-[a-z]+(\.\d+)?)?");
             i.Tag = m.Success ? m.Value : "";
-            i.Flavor = Regex.IsMatch(i.Build, "amd", RegexOptions.IgnoreCase) ? "amd" : "nvidia";
+            // "Windows AMD" / "Windows NVIDIA" dans BUILD.txt ; ni l'un ni l'autre = build commun (si larp fusionne), sans alerte.
+            i.Flavor = Regex.IsMatch(i.Build, "amd", RegexOptions.IgnoreCase) ? "amd"
+                     : Regex.IsMatch(i.Build, "nvidia", RegexOptions.IgnoreCase) || i.Build == "" ? "nvidia" : "both";
             foreach (var f in new[] { "play.log", "play.log.err" })
             {
                 var p = Path.Combine(i.LogsDir, f);
@@ -304,17 +306,24 @@ public class Release
         var json = await http.GetStringAsync("https://api.github.com/repos/larpcity/larp/releases?per_page=60");
         var list = new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Deserialize<List<Dictionary<string, object>>>(json);
         var result = new List<Release>();
+        var unified = new List<Release>(); // AMD : zip "windows" commun, retenu seulement s'il est plus recent que le dernier build AMD
         foreach (var r in list)
         {
             var tag = r["tag_name"] as string ?? "";
             if (r["draft"] is bool d && d) continue;
+            var body = r["body"] as string ?? "";
             var assets = r["assets"] as System.Collections.ArrayList;
-            var zip = assets?.Cast<Dictionary<string, object>>().FirstOrDefault(a =>
+            Dictionary<string, object> Find(Func<string, bool> ok) => assets?.Cast<Dictionary<string, object>>().FirstOrDefault(a =>
             {
                 var n = (a["name"] as string ?? "").ToLowerInvariant();
-                if (!n.EndsWith("full.zip") || !n.Contains("windows")) return false;
-                return vendor == "amd" ? n.Contains("windows-amd") : !n.Contains("amd");
+                return n.EndsWith("full.zip") && n.Contains("windows") && ok(n);
             });
+            var zip = vendor == "amd" ? Find(n => n.Contains("windows-amd")) : Find(n => !n.Contains("amd"));
+            bool common = false;
+            // Si larp fusionne un jour ses builds, le zip "windows" servira aussi aux cartes AMD.
+            // Tant que les notes disent "Windows NVIDIA" (c'est le cas de toutes jusqu'a la v1.2.6), on ne le propose pas.
+            if (zip == null && vendor == "amd" && body.IndexOf("Windows NVIDIA", StringComparison.OrdinalIgnoreCase) < 0)
+            { zip = Find(n => !n.Contains("amd")); common = zip != null; }
             if (zip == null) continue;
             var rel = new Release
             {
@@ -328,9 +337,15 @@ public class Release
                 Sha256 = ((zip.ContainsKey("digest") ? zip["digest"] as string : null) ?? "").Replace("sha256:", "").ToLowerInvariant(),
             };
             DateTime.TryParse(r["published_at"] as string, out rel.Published);
-            result.Add(rel);
+            (common ? unified : result).Add(rel);
         }
-        return result;
+        // Un zip commun n'est garde que s'il est plus recent que tous les builds AMD : les anciens zips
+        // "windows" (d'avant les builds AMD) ne sont pas proposes par erreur.
+        var newestAmd = result.Select(x => Num(x.Tag)).Where(x => x != null).DefaultIfEmpty(null).Max();
+        var keep = unified.Where(u => newestAmd == null || (Num(u.Tag) is Version v && v > newestAmd)).ToList();
+        if (keep.Count == 0) return result; // cas actuel : ordre de GitHub inchange
+        result.AddRange(keep);
+        return result.OrderByDescending(x => x.Published).ToList();
     }
 
     public static HttpClient Http()
