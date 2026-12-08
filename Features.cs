@@ -259,10 +259,9 @@ public partial class MainWin
             picturePending = presetPending ? Ops.ReadPictureRaw(cur.SettingsIni) : null;
             if (cfg.DiscordStatus)
             {
-                // Ligne legere : version + temps de jeu cumule sur cette version (le chrono de la partie, Discord l'affiche seul).
+                // Ligne legere : temps de jeu cumule sur cette version (le chrono de la partie, Discord l'affiche seul).
                 var h = cur != null && cfg.Playtime.TryGetValue(cur.Folder, out var mins) ? (int)(mins / 60) : 0;
                 var parts = new List<string>();
-                if (cur != null && cur.Tag != "") parts.Add("larp " + Regex.Replace(cur.Tag, @"^v|-.*$", ""));
                 if (h >= 1) parts.Add($"{h} h de jeu");
                 Presence.Start(string.Join(" · ", parts), DateTime.Now);
             }
