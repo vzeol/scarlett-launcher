@@ -231,20 +231,6 @@ public partial class MainWin : Window
       </StackPanel>
     </Grid>
 
-    <ScrollViewer x:Name='Troubleshoot' Grid.Row='1' Visibility='Collapsed' VerticalScrollBarVisibility='Auto' Padding='28,20,22,20'>
-      <StackPanel MaxWidth='680'>
-        <Button x:Name='TroubleshootBack' Style='{StaticResource Link}' HorizontalAlignment='Left' Content='‹ Accueil' Margin='0,0,0,18'/>
-        <TextBlock Text='Dépannage' FontSize='26' FontWeight='SemiBold'/>
-        <TextBlock x:Name='CrashSummary' Foreground='#FFB454' Margin='0,8,0,16'/>
-        <TextBlock Text='Symptôme' Margin='0,0,0,5'/>
-        <ComboBox x:Name='CrashTopic' Padding='8,5'/>
-        <TextBlock x:Name='CrashAdvice' Margin='0,16,0,12' LineHeight='21'/>
-        <WrapPanel x:Name='CrashActions'/>
-        <TextBlock x:Name='RepairStatus' Foreground='#FFB454' Margin='0,4,0,12'/>
-        <WrapPanel x:Name='CrashReportActions'/>
-      </StackPanel>
-    </ScrollViewer>
-
     <!-- Assistant de premier lancement -->
     <ScrollViewer x:Name='Setup' Grid.Row='1' Visibility='Collapsed' VerticalScrollBarVisibility='Auto' Padding='28,20,22,20'>
       <StackPanel x:Name='SetupPanel' MaxWidth='640'/>
@@ -257,6 +243,7 @@ public partial class MainWin : Window
 
     Config cfg;
     GpuInfo gpu;
+    IReadOnlyList<GpuInfo> gpuAdapters;
     List<Install> installs = new();
     Install cur;
     Release latest;
@@ -288,7 +275,7 @@ public partial class MainWin : Window
         else { hf.Text = $"Conseillé : compile les shaders avec {cpu.FastThreads} threads au lieu de 8, moins d'attente au premier lancement."; hf.Foreground = muted; }
     }
     TextBlock gameLine, gameCheck, rootLine, presetDesc, gpuLine, gameNote;
-    StackPanel launcherPanel, gamePanel, f10Panel;
+    StackPanel launcherPanel, gamePanel, hardwarePanel, f10Panel;
     TextBlock selfLine;
     Button selfAction;
     SelfUpdate.Info selfInfo;
@@ -368,7 +355,11 @@ public partial class MainWin : Window
 
         F<Button>("MinBtn").Click += (s, e) => WindowState = WindowState.Minimized;
         F<Button>("CloseBtn").Click += (s, e) => Close();
-        F<Button>("SetBtn").Click += (s, e) => Show("Set");
+        F<Button>("SetBtn").Click += (s, e) =>
+        {
+            Show("Set");
+            if (hardwarePanel.Visibility == Visibility.Visible) RefreshSupportTab();
+        };
         F<Button>("SetBack").Click += (s, e) => { Show("Home"); RefreshHome(); };
         F<Button>("UpdBack").Click += (s, e) =>
         {
@@ -383,7 +374,8 @@ public partial class MainWin : Window
         F<Button>("VerBtn").Click += (s, e) => ShowVersionMenu();
 
         cfg = Config.Load();
-        gpu = GpuInfo.Detect();
+        gpuAdapters = GpuInfo.DetectAll();
+        gpu = GpuInfo.Select(gpuAdapters, cfg.Gpu);
         cpu = CpuInfo.Detect();
         LoadInstalls();
         // Premier lancement : options de performance selon le processeur et la carte de la personne,
@@ -428,9 +420,11 @@ public partial class MainWin : Window
         gamePanel.Visibility = id == "game" ? Visibility.Visible : Visibility.Collapsed;
         keysPanel.Visibility = id == "keys" ? Visibility.Visible : Visibility.Collapsed;
         launcherPanel.Visibility = id == "launcher" ? Visibility.Visible : Visibility.Collapsed;
+        hardwarePanel.Visibility = id == "hardware" ? Visibility.Visible : Visibility.Collapsed;
         SetTabDesc(id);
         if (id == "game") RebuildGame();
         if (id == "keys") RebuildKeys();
+        if (id == "hardware") { hardwareStatus.Text = ""; RefreshSupportTab(); }
     }
 
     TextBlock tabDesc;
@@ -441,16 +435,18 @@ public partial class MainWin : Window
             ? "Ce que tu vois : qualité de l'image, fluidité et affichage. Les mêmes réglages que le menu F10 en jeu, qui permet aussi de changer les touches, la manette et le reste en jouant."
             : id == "keys"
             ? "Les touches du clavier et de la souris, et la caméra à la souris. Les mêmes que F10 → Controls en jeu ; elles changent au prochain démarrage du jeu. Les boutons de la manette, eux, ne se changent pas."
+            : id == "hardware"
+            ? "Retrouve les solutions du guide larp et les réglages conseillés pour ton matériel."
             : "Ce qui fait marcher le jeu sur ton PC : carte graphique, emplacement du jeu, versions de larp, manette, performance, sauvegardes et mises à jour.";
     }
 
     public void ShowPage(string page)
     {
+        if (page == "Troubleshoot") { OpenTroubleshooting(); return; }
         if (page == "Upd") FillUpdatePage();
         if (page == "Journal") RefreshJournal(true);
         if (page == "Setup") RefreshSetup();
-        if (page == "Troubleshoot") RefreshTroubleshooting();
-        if (page == "Set") RefreshPad();
+        if (page == "Set") { ShowTab("game"); RefreshPad(); }
         Show(page);
     }
 
@@ -475,7 +471,7 @@ public partial class MainWin : Window
 
     void Show(string page)
     {
-        foreach (var p in new[] { "Home", "Upd", "Set", "Journal", "Troubleshoot", "Setup" }) F<FrameworkElement>(p).Visibility = p == page ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var p in new[] { "Home", "Upd", "Set", "Journal", "Setup" }) F<FrameworkElement>(p).Visibility = p == page ? Visibility.Visible : Visibility.Collapsed;
     }
 
     // ---------------- Accueil
@@ -865,10 +861,11 @@ public partial class MainWin : Window
         var setPanel = F<StackPanel>("SetPanel");
         launcherPanel = new StackPanel();
         gamePanel = new StackPanel { Visibility = Visibility.Collapsed };
+        hardwarePanel = new StackPanel { Visibility = Visibility.Collapsed };
         Target = setPanel;
         setPanel.Children.Add(new TextBlock { Text = "Réglages", FontSize = 24, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 10) });
         keysPanel = new StackPanel { Visibility = Visibility.Collapsed };
-        Pills("tab", new[] { ("game", "🖥  Graphismes"), ("launcher", "🛠  Installation et outils") }, id => ShowTab(id));
+        Pills("tab", new[] { ("game", "🖥  Graphismes"), ("launcher", "🛠  Installation et outils"), ("hardware", "Dépannage") }, id => ShowTab(id));
         tabDesc = Muted("", setPanel, 2);
         tabDesc.TextWrapping = TextWrapping.Wrap;
         tabDesc.Margin = new Thickness(0, 2, 0, 10);
@@ -883,6 +880,8 @@ public partial class MainWin : Window
         setPanel.Children.Add(gamePanel);
         setPanel.Children.Add(keysPanel);
         setPanel.Children.Add(launcherPanel);
+        setPanel.Children.Add(hardwarePanel);
+        BuildHardwareSupport();
         SetPills("tab", "game");
         gamePanel.Visibility = Visibility.Visible;
         launcherPanel.Visibility = Visibility.Collapsed; // un seul onglet visible a l'ouverture
@@ -914,7 +913,9 @@ public partial class MainWin : Window
         gpuLine.Margin = new Thickness(0, 0, 0, 8);
         Pills("gpu", new[] { ("auto", "Auto (détectée)"), ("amd", "AMD"), ("nvidia", "NVIDIA") }, id =>
         {
-            cfg.Gpu = id; cfg.Save(); RefreshAll(); _ = CheckUpdates();
+            cfg.Gpu = id;
+            gpu = GpuInfo.Select(gpuAdapters, id);
+            cfg.Save(); RefreshAll(); _ = CheckUpdates();
         });
 
         Section("JEU");
@@ -1208,6 +1209,7 @@ public partial class MainWin : Window
         RefreshPerfHelp();
         RefreshPad();
         syncing = false;
+        if (hardwarePanel.Visibility == Visibility.Visible) RefreshSupportTab();
     }
 
     void PickGame()

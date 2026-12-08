@@ -20,9 +20,9 @@ Une seule fenêtre : **Jouer**, **mises à jour** de larp, **réglages**. Aucun 
 
 ## Dépannage
 
-Après un arrêt inattendu d’une partie démarrée dans le launcher, **Voir le diagnostic** affiche le code de sortie et le correctif correspondant quand les journaux permettent de l’identifier. **Journal et rapport de bug → Dépannage** donne aussi accès aux solutions sans ouvrir le site de larp.
+Dans **Réglages → Dépannage**, choisis un correctif conseillé pour ton PC ou cherche un symptôme du [guide officiel de larp](https://github.com/larpcity/larp/blob/main/docs/troubleshooting-and-crashes.md). Après un arrêt inattendu, **Voir le diagnostic** ouvre le même onglet et présélectionne le cas identifié à partir du code de sortie et des journaux.
 
-Pour un crash NVIDIA sur une carte de 12 Go avec le code 0x887A0005, le launcher applique le mode Series S avec au plus 2 500 Mo de streaming. Le profil de shaders de 2 048 Mo demande une confirmation administrateur. Les correctifs automatiques se règlent dans l’onglet Launcher. Les tests de diagnostic s’appliquent au prochain lancement de la version sélectionnée. Les modifications d’INI conservent une copie initiale et le cache peut être déplacé de côté.
+Les boutons appliquent les correctifs à la demande. Les modifications d’INI conservent une copie initiale. Les tests de diagnostic s’appliquent au prochain lancement de la version sélectionnée. Les correctifs automatiques après un crash se règlent dans **Installation et outils** et le profil NVIDIA demande une confirmation administrateur.
 
 ## Compiler
 

@@ -15,7 +15,7 @@ internal enum CrashKind
     Aborted, UnsupportedGpu, MissingShaders, BadOptions, GamePath,
     Breakpoint, TextureDatabase, Resolution, SeriesSNative, ArchiveMount, ArchiveCopy, Audio, Watchdog,
     Controls, GreyScreen, WhiteScreen, PhoneAudio, Defender, DisplaySignal, DualSense,
-    CustomControls, Cache, WarmManifest, FirstPerson, Shadows, Stutter
+    CustomControls, Cache, WarmManifest, FirstPerson, Shadows, Stutter, SaveMigration, LinuxProton
 }
 
 internal sealed class LarpCrash
@@ -111,6 +111,8 @@ internal sealed class LarpCrash
             return Result(CrashKind.Aborted);
         if (code == 78 || Is("host device: unsupported GPU"))
             return Result(CrashKind.UnsupportedGpu, inferred: 78);
+        if (code != 0 && Is("host GPU has no mesh shaders"))
+            return Result(CrashKind.UnsupportedGpu, "Mesh shaders / Shader Model 6.6");
         if (Is("no replacement shaders: none of these folders exists"))
             return Result(CrashKind.MissingShaders);
         if (Is("options.ini: not an option: game_dir"))

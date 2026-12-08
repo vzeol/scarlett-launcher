@@ -7,6 +7,7 @@ using System.IO.Compression;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -154,8 +155,11 @@ public class Config
 // Processeur : nom, vrais coeurs et threads, pour regler les options de performance selon le PC.
 public class CpuInfo
 {
+    const int RelationProcessorCore = 0;
+
     public string Name = "Processeur inconnu";
     public int Cores, Threads;
+    public bool CoresDetected { get; private set; }
 
     public static CpuInfo Detect()
     {
@@ -167,14 +171,49 @@ public class CpuInfo
             if (n != "") c.Name = Regex.Replace(n, @"\s+", " ");
         }
         catch { }
-        try
+        c.Cores = DetectPhysicalCores();
+        if (c.Cores == 0)
         {
-            using var s = new System.Management.ManagementObjectSearcher("select NumberOfCores from Win32_Processor");
-            foreach (var o in s.Get()) c.Cores += Convert.ToInt32(o["NumberOfCores"]);
+            try
+            {
+                using var s = new System.Management.ManagementObjectSearcher("select NumberOfCores from Win32_Processor");
+                int cores = 0;
+                foreach (var o in s.Get()) cores += Convert.ToInt32(o["NumberOfCores"]);
+                c.Cores = cores;
+            }
+            catch { }
         }
-        catch { }
+        c.CoresDetected = c.Cores > 0;
         if (c.Cores <= 0) c.Cores = Math.Max(1, c.Threads / 2); // estimation si la requete echoue
         return c;
+    }
+
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool GetLogicalProcessorInformationEx(int relationship, IntPtr buffer, ref uint length);
+
+    static int DetectPhysicalCores()
+    {
+        uint length = 0;
+        GetLogicalProcessorInformationEx(RelationProcessorCore, IntPtr.Zero, ref length);
+        if (length == 0 || length > int.MaxValue) return 0;
+
+        var buffer = Marshal.AllocHGlobal((int)length);
+        try
+        {
+            if (!GetLogicalProcessorInformationEx(RelationProcessorCore, buffer, ref length)) return 0;
+            int count = 0;
+            const int headerSize = 2 * sizeof(int); // SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX : Relationship, Size
+            for (int offset = 0; offset < length; count++)
+            {
+                if (length - offset < headerSize || Marshal.ReadInt32(buffer, offset) != RelationProcessorCore) return 0;
+                int size = Marshal.ReadInt32(buffer, offset + sizeof(int));
+                if (size < headerSize || size > length - offset) return 0;
+                offset += size;
+            }
+            return count;
+        }
+        finally { Marshal.FreeHGlobal(buffer); }
     }
 
     public int FastThreads => Math.Max(8, Threads * 3 / 4);
@@ -196,37 +235,162 @@ public class GpuInfo
     public string Name = "Carte inconnue";
     public string Vendor = "";   // amd | nvidia | intel | ""
     public double VramGb;
+    public bool? IsIntegrated;
 
     public string VendorLabel => Vendor switch { "amd" => "AMD", "nvidia" => "NVIDIA", "intel" => "Intel", _ => "inconnue" };
 
-    public static GpuInfo Detect()
+    public static IReadOnlyList<GpuInfo> DetectAll()
     {
         var all = new List<GpuInfo>();
+        // DXCore décrit les cartes présentes et distingue la VRAM dédiée de la mémoire partagée.
+        // Le registre reste disponible avec un ancien pilote ou une version de Windows sans DXCore.
+        try
+        {
+            ReadDxCore(all);
+        }
+        catch (DllNotFoundException) { }
+        catch (EntryPointNotFoundException) { }
+        catch (COMException) { }
+        if (all.Count > 0) return all;
+
         try
         {
             using var cls = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}");
-            foreach (var sub in cls.GetSubKeyNames().Where(n => Regex.IsMatch(n, @"^\d{4}$")))
+            foreach (var sub in (cls?.GetSubKeyNames() ?? Array.Empty<string>()).Where(n => Regex.IsMatch(n, @"^\d{4}$")))
             {
                 try
                 {
                     using var k = cls.OpenSubKey(sub);
-                    var id = (k.GetValue("MatchingDeviceId") as string ?? "").ToLowerInvariant();
-                    var g = new GpuInfo { Name = k.GetValue("DriverDesc") as string ?? "?" };
-                    if (id.Contains("ven_1002")) g.Vendor = "amd";
-                    else if (id.Contains("ven_10de")) g.Vendor = "nvidia";
-                    else if (id.Contains("ven_8086")) g.Vendor = "intel";
-                    else continue;
-                    var mem = k.GetValue("HardwareInformation.qwMemorySize");
-                    if (mem is long l) g.VramGb = l / 1073741824.0;
-                    else if (mem is byte[] b && b.Length >= 8) g.VramGb = BitConverter.ToInt64(b, 0) / 1073741824.0;
-                    all.Add(g);
+                    var id = Regex.Match(k?.GetValue("MatchingDeviceId") as string ?? "", @"ven_([0-9a-f]{4})", RegexOptions.IgnoreCase);
+                    if (!id.Success) continue;
+                    string vendor = VendorFromId(Convert.ToUInt32(id.Groups[1].Value, 16));
+                    if (vendor == "") continue;
+                    string name = k.GetValue("DriverDesc") as string;
+                    var bytes = k.GetValue("HardwareInformation.qwMemorySize") switch
+                    {
+                        long count when count > 0 => (ulong)count,
+                        byte[] value when value.Length == sizeof(ulong) => BitConverter.ToUInt64(value, 0),
+                        _ => 0UL,
+                    };
+                    all.Add(new GpuInfo { Name = string.IsNullOrWhiteSpace(name) ? "Carte inconnue" : name, Vendor = vendor, VramGb = bytes / 1073741824.0 });
                 }
                 catch { }
             }
         }
         catch { }
-        // Une vraie carte (AMD / NVIDIA) passe avant la puce Intel ; entre deux, la plus grosse memoire.
-        return all.OrderBy(g => g.Vendor == "intel" ? 1 : 0).ThenByDescending(g => g.VramGb).FirstOrDefault() ?? new GpuInfo();
+        return all;
+    }
+
+    public static GpuInfo Select(IEnumerable<GpuInfo> adapters, string vendor = "auto")
+    {
+        bool forced = vendor == "nvidia" || vendor == "amd" || vendor == "intel";
+        return adapters.Where(g => !forced || g.Vendor == vendor)
+            .OrderBy(g => g.IsIntegrated == true)
+            .ThenBy(g => g.Vendor != "amd" && g.Vendor != "nvidia")
+            .ThenByDescending(g => g.VramGb)
+            .FirstOrDefault() ?? new GpuInfo();
+    }
+
+    public static GpuInfo Detect() => Select(DetectAll());
+
+    static string VendorFromId(uint id) => id switch { 0x1002 => "amd", 0x10de => "nvidia", 0x8086 => "intel", _ => "" };
+
+    enum AdapterProperty : uint
+    {
+        DriverDescription = 2, HardwareId = 3, DedicatedAdapterMemory = 7,
+        IsHardware = 11, IsIntegrated = 12, HardwareIdParts = 14,
+    }
+
+    [ComImport, Guid("78ee5945-c36e-4b13-a669-005dd11c0f06"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IDxCoreFactory
+    {
+        [PreserveSig] int CreateAdapterList(uint attributeCount, ref Guid attribute, ref Guid iid, out IDxCoreAdapterList list);
+    }
+
+    [ComImport, Guid("526c7776-40e9-459b-b711-f32ad76dfc28"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IDxCoreAdapterList
+    {
+        [PreserveSig] int GetAdapter(uint index, ref Guid iid, out IDxCoreAdapter adapter);
+        [PreserveSig] uint GetAdapterCount();
+    }
+
+    [ComImport, Guid("f0db4c7f-fe5a-42a2-bd62-f2a6cf6fc83e"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IDxCoreAdapter
+    {
+        [PreserveSig] [return: MarshalAs(UnmanagedType.I1)] bool IsValid();
+        [PreserveSig] [return: MarshalAs(UnmanagedType.I1)] bool IsAttributeSupported(ref Guid attribute);
+        [PreserveSig] [return: MarshalAs(UnmanagedType.I1)] bool IsPropertySupported(AdapterProperty property);
+        [PreserveSig] int GetProperty(AdapterProperty property, UIntPtr size, IntPtr value);
+        [PreserveSig] int GetPropertySize(AdapterProperty property, out UIntPtr size);
+    }
+
+    [DllImport("dxcore.dll", ExactSpelling = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    static extern int DXCoreCreateAdapterFactory(ref Guid iid, out IDxCoreFactory factory);
+
+    static void ReadDxCore(List<GpuInfo> all)
+    {
+        IDxCoreFactory factory = null;
+        IDxCoreAdapterList list = null;
+        try
+        {
+            var factoryId = typeof(IDxCoreFactory).GUID;
+            if (DXCoreCreateAdapterFactory(ref factoryId, out factory) < 0 || factory == null) return;
+            // Inclut aussi la puce intégrée sur un PC hybride même si elle ne prend pas en charge DirectX 12.
+            var graphics = new Guid("8c47866b-7583-450d-f0f0-6bada895af4b");
+            var listId = typeof(IDxCoreAdapterList).GUID;
+            if (factory.CreateAdapterList(1, ref graphics, ref listId, out list) < 0 || list == null) return;
+            var adapterId = typeof(IDxCoreAdapter).GUID;
+            uint count = list.GetAdapterCount();
+            for (uint index = 0; index < count; index++)
+            {
+                IDxCoreAdapter adapter = null;
+                try
+                {
+                    if (list.GetAdapter(index, ref adapterId, out adapter) < 0 || adapter == null || !adapter.IsValid()) continue;
+                    var hardware = ReadProperty(adapter, AdapterProperty.IsHardware);
+                    if (hardware == null || hardware[0] == 0) continue;
+                    var id = ReadProperty(adapter, AdapterProperty.HardwareIdParts) ?? ReadProperty(adapter, AdapterProperty.HardwareId);
+                    var name = ReadProperty(adapter, AdapterProperty.DriverDescription);
+                    var memory = ReadProperty(adapter, AdapterProperty.DedicatedAdapterMemory);
+                    var integrated = ReadProperty(adapter, AdapterProperty.IsIntegrated);
+                    var gpu = new GpuInfo
+                    {
+                        Vendor = id?.Length >= sizeof(uint) ? VendorFromId(BitConverter.ToUInt32(id, 0)) : "",
+                        VramGb = memory?.Length == sizeof(ulong) ? BitConverter.ToUInt64(memory, 0) / 1073741824.0 : 0,
+                        IsIntegrated = integrated == null ? (bool?)null : integrated[0] != 0,
+                    };
+                    if (name != null)
+                    {
+                        string description = Encoding.UTF8.GetString(name, 0, name.Length).TrimEnd('\0').Trim();
+                        if (description != "") gpu.Name = description;
+                    }
+                    all.Add(gpu);
+                }
+                finally { if (adapter != null) Marshal.ReleaseComObject(adapter); }
+            }
+        }
+        finally
+        {
+            if (list != null) Marshal.ReleaseComObject(list);
+            if (factory != null) Marshal.ReleaseComObject(factory);
+        }
+    }
+
+    static byte[] ReadProperty(IDxCoreAdapter adapter, AdapterProperty property)
+    {
+        if (!adapter.IsPropertySupported(property) || adapter.GetPropertySize(property, out var size) < 0) return null;
+        ulong length = size.ToUInt64();
+        if (length == 0 || length > 4096) return null;
+        var buffer = Marshal.AllocHGlobal((int)length);
+        try
+        {
+            if (adapter.GetProperty(property, size, buffer) < 0) return null;
+            var value = new byte[(int)length];
+            Marshal.Copy(buffer, value, 0, value.Length);
+            return value;
+        }
+        finally { Marshal.FreeHGlobal(buffer); }
     }
 }
 
