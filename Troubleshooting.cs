@@ -32,40 +32,40 @@ public partial class MainWin
     const string LarpGuide = "https://github.com/larpcity/larp/blob/main/docs/troubleshooting-and-crashes.md";
     static readonly Dictionary<CrashKind, (string title, string steps)> Help = new()
     {
-        [CrashKind.Unknown] = ("Arrêt inattendu", "Ouvre le journal pour relever les dernières erreurs. Le rapport ZIP de larp rassemble les journaux et la configuration pour aider à trouver la cause. Relis le contenu du ZIP avant de le partager."),
-        [CrashKind.DeviceRemoved] = ("Pilote graphique réinitialisé", ""),
-        [CrashKind.DeviceHung] = ("Carte graphique bloquée", ""),
-        [CrashKind.AmdShader] = ("Compilation des shaders AMD", "Si amdxc64.dll apparaît pendant la compilation, sélectionne le dernier paquet Windows AMD Radeon [Test]. Une fois la version activée, mets son cache de shaders de côté, puis relance en Series S. Pour un shader précis qui échoue encore sur un pilote expérimental, le guide décrit le test LARP_LEAVE_OUT avec son identifiant hexadécimal."),
-        [CrashKind.AccessViolation] = ("Violation d’accès", "Ouvre le journal et vérifie le module fautif dans crashes.log. Le correctif AMD s’applique si amdxc64.dll est en cause pendant la compilation des shaders. Pour les autres modules, crée un rapport ZIP avec les journaux."),
-        [CrashKind.WaterTarget] = ("Allocation de la texture WaterTarget impossible", "Dans les paramètres graphiques de Windows, ajoute bin\\larp.exe et choisis Haute performance pour utiliser le GPU dédié. Sur une carte de 6 à 8 Go, essaie Series S avec 2 000 Mo de streaming et ferme les applications qui utilisent beaucoup de VRAM.\n\nVérifie aussi la mémoire virtuelle de Windows. Le guide préconise une taille gérée par le système sur un SSD avec suffisamment d’espace libre."),
-        [CrashKind.Aborted] = ("Arrêt déclenché par le moteur", "Cherche WaterTarget dans le journal. Ce message indique une allocation de texture impossible et son guide détaille les réglages GPU, VRAM et mémoire virtuelle."),
-        [CrashKind.UnsupportedGpu] = ("Fonctionnalités DirectX manquantes", "Le journal indique si le GPU actif prend en charge le ray tracing DirectX et les mesh shaders. Si le PC a deux GPU, vérifie que Windows utilise la carte dédiée pour bin\\larp.exe. Un GPU dépourvu des fonctionnalités requises peut s’arrêter ou afficher des zones noires."),
-        [CrashKind.MissingShaders] = ("Shaders de remplacement introuvables", "Installe un paquet Windows complet via les versions de larp. Vérifie que bin\\larp.exe se trouve à côté de shader-replace, dlss et fsr dans le dossier bin, puis lance depuis Scarlett Launcher."),
-        [CrashKind.BadOptions] = ("Valeur invalide dans options.ini", "Le journal indique la clé qui bloque le démarrage. Pour frame_rate, utilise 30, 40 ou 60. Si la clé game_dir est rejetée, retire-la d’options.ini puis sélectionne l’exécutable dans le launcher. Le chemin du jeu est enregistré dans game-dir.txt."),
-        [CrashKind.GamePath] = ("Chemin du jeu invalide", "Sélectionne game_scarlett_master.exe dans son dossier d’origine, au même niveau que les archives .rpf. Scarlett Launcher met game-dir.txt à jour au prochain lancement."),
-        [CrashKind.Breakpoint] = ("Assertion du moteur", "Dans crashes.log, relève le décalage +0x… de l’image du jeu sur la ligne de l’exception ou à la pile #0. Sélectionne le symptôme correspondant ci-dessous ou crée un rapport ZIP si le décalage est inconnu."),
-        [CrashKind.TextureDatabase] = ("Base de textures manquante · +0x3e42541", "Vérifie data\\ttdb\\graphics\\ttdb_graphics.ttpf dans le dossier du jeu. Larp attend 34 411 776 octets. S’il manque ou si sa taille diffère, restaure le fichier depuis ta copie du jeu et sélectionne l’exécutable de ce dossier."),
-        [CrashKind.Resolution] = ("Résolution de sortie · +0x247af2d", "Mets larp à jour ou rétablis la résolution par défaut. Les versions récentes acceptent aussi les résolutions prises en charge par larp, dont 2560×1440 et 3440×1440. Pour réduire le coût du rendu interne, ajuste le mode de l’upscaler dans F10."),
-        [CrashKind.SeriesSNative] = ("DLAA natif en Series S · +0x2219650", "Choisis Qualité ou Performance pour le mode de l’upscaler en Series S. Pour conserver le mode natif, utilise Series X."),
-        [CrashKind.ArchiveMount] = ("Montage des archives · +0x2237178 / +0x2237320", "Vérifie qu’appdata0.rpf porte ce nom exact et se trouve dans le même dossier que game_scarlett_master.exe. Restaure les fichiers manquants ou endommagés depuis ta copie puis sélectionne à nouveau l’exécutable."),
-        [CrashKind.ArchiveCopy] = ("Archives de jeu endommagées · +0x1ce6e13 / +0x29defb1", "Vérifie l’intégrité des archives, en particulier levels.rpf et pack\\story000_restofworld\\story000_restofworld.rpf. Une archive de taille correcte peut être incomplète. Recopie les fichiers endommagés depuis ta sauvegarde d’origine."),
-        [CrashKind.Audio] = ("Sortie audio au démarrage · +0x4dcbc9d", "Mets larp à jour pour obtenir le correctif du démarrage sans sortie audio. Si le son reste absent, vérifie le périphérique de lecture par défaut. Dans les paramètres Son, essaie Windows Sonic pour casque sur ce périphérique, puis remets le réglage souhaité."),
-        [CrashKind.Watchdog] = ("Blocage de 30 secondes · +0x2215c35 / +0x23cf683", "Relance le jeu pour reprendre avec les shaders déjà compilés. Si le blocage revient, capture les piles de threads au prochain essai et crée un ZIP. Le test sans watchdog laisse passer une pause longue. En cas de gel réel, il faudra fermer le jeu manuellement."),
-        [CrashKind.Controls] = ("Clavier, souris ou manette sans réponse", "Attends la fin de la compilation indiquée à l’écran. Si la manette reste inactive, ferme Steam Input et DS4Windows, puis réessaie avec la prise en charge native de larp."),
-        [CrashKind.GreyScreen] = ("Écran gris après la compilation", "Appuie sur Entrée, Start ou A pour ouvrir le menu après la compilation. Si l’écran reste gris ou noir plusieurs minutes avec du son et sans menu, crée un ZIP de rapport."),
-        [CrashKind.WhiteScreen] = ("Écran blanc en plein écran sur un moniteur 1440p", "Sur certaines configurations Series X, Alt+Entrée provoque un écran blanc. Reste en mode fenêtré ou essaie Series S."),
-        [CrashKind.PhoneAudio] = ("Voix absentes pendant les appels", "Mets larp à jour vers v2026.12.05-enhanced-v5 ou une version ultérieure. Si les sous-titres ou l’icône d’appel scintillent avec FSR, essaie de désactiver la génération d’images dans F10."),
-        [CrashKind.Defender] = ("Alerte de Windows Defender", "Consulte l’historique de protection de Windows. Vérifie que le paquet vient des versions officielles de larp et que son empreinte correspond. Le launcher vérifie l’empreinte des paquets qu’il télécharge."),
-        [CrashKind.DisplaySignal] = ("Perte de signal en plein écran sans bordure", "Pour un moniteur DSC à 240 Hz ou plus, mets larp à jour vers v1.1.8 ou une version ultérieure."),
-        [CrashKind.DualSense] = ("Gâchette R2 DualSense bloquée", "Mets larp à jour vers v1.1.8 ou une version ultérieure. Cette version corrige la libération des gâchettes à la fermeture."),
-        [CrashKind.CustomControls] = ("Raccourcis controls.ini ignorés", "Place controls.ini à côté d’options.ini et cherche controls.ini dans le journal pour voir le chemin chargé. Le menu F10 → Controls permet aussi de vérifier et d’enregistrer les raccourcis."),
-        [CrashKind.Cache] = ("Shaders recompilés à chaque lancement", "Vérifie que tu relances la même installation et que le cache reste présent. Certaines mises à jour changent le format du cache et nécessitent une recompilation. Si le dossier disparaît, vérifie les outils de nettoyage et l’historique de protection Windows."),
-        [CrashKind.WarmManifest] = ("Saccades avec des shaders déjà compilés", "Pour tester l’index du cache, lance une fois avec LARP_WARM_MANIFEST=verify et cherche « pipeline warm manifest » dans le journal. En cas d’index incohérent, jeu fermé, mets seulement warm-manifest-v1.bin de côté dans cache\\pipelines\\blobs-…"),
-        [CrashKind.FirstPerson] = ("Caméra bloquée en première personne", "Appuie sur F7 ou désactive Première personne dans F10 → Picture. Le jeu enregistre ce réglage dans settings.ini."),
-        [CrashKind.Shadows] = ("Ombres pixellisées ou irrégulières", "Attends la fin de la compilation. Dans F10, baisse RT Local Shadows, rétablis le détail des textures et essaie Series S. Sur NVIDIA, les ombres directionnelles à l’écran et les ombres douces peuvent aussi être testées séparément."),
-        [CrashKind.Stutter] = ("Saccades périodiques ou son qui craque", "Mets larp à jour vers v1.1.8 ou une version ultérieure. Pour les saccades liées aux shaders en roulant, essaie la pause de compilation de 8 ms dans les réglages du launcher et vérifie le graphique de fluidité avec F9."),
-        [CrashKind.SaveMigration] = ("Sauvegardes Darner, VIctory ou FoxHound", "Ferme le jeu et sauvegarde le profil de destination. Copie ensemble les dossiers saves et storage du profil source dans le dossier 7952987A de l’installation larp sélectionnée. Laisse les deux dossiers au même niveau."),
-        [CrashKind.LinuxProton] = ("Affichage, cache ou mémoire sous Linux / Proton", "Sous Linux, utilise le paquet Linux/Proton et ses scripts. Le guide indique les solutions pour l’image noire avec interface visible, la mémoire NVIDIA en Series X et le cache RADV. Consulte aussi les lignes précédant l’avertissement OpenVR dans play.log."),
+        [CrashKind.Unknown] = ("Le jeu s’est arrêté sans raison connue", "Le launcher n’a pas reconnu la cause. Ouvre le journal pour voir les dernières erreurs, ou crée un rapport ZIP pour demander de l’aide (relis-le avant de le partager : il contient tes journaux et tes réglages)."),
+        [CrashKind.DeviceRemoved] = ("La carte graphique a décroché", ""),
+        [CrashKind.DeviceHung] = ("La carte graphique a cessé de répondre", ""),
+        [CrashKind.AmdShader] = ("Plantage du pilote AMD pendant la préparation des shaders", "Installe la dernière version de test AMD de larp, mets le cache de côté, puis relance en mode Series S."),
+        [CrashKind.AccessViolation] = ("Le jeu a planté (erreur de mémoire)", "Ouvre crashes.log pour voir quel module est en cause. Si c’est le pilote AMD, regarde le cas « Plantage du pilote AMD ». Sinon, crée un rapport ZIP pour demander de l’aide."),
+        [CrashKind.WaterTarget] = ("Plus assez de mémoire sur la carte graphique", "Passe en mode Series S avec un streaming limité, ferme les applications gourmandes (navigateur, enregistrement vidéo) et vérifie que Windows utilise bien ta carte graphique dédiée pour larp."),
+        [CrashKind.Aborted] = ("Le jeu s’est arrêté de lui-même", "Ouvre le journal : si tu vois « WaterTarget », c’est un manque de mémoire sur la carte graphique, regarde ce cas-là."),
+        [CrashKind.UnsupportedGpu] = ("Carte graphique pas assez récente", "larp a besoin du ray tracing et des mesh shaders (cartes récentes uniquement). Sur un PC portable avec deux cartes, choisis la carte dédiée pour larp dans les paramètres graphiques de Windows."),
+        [CrashKind.MissingShaders] = ("Fichiers de larp incomplets", "Réinstalle la version de larp depuis le launcher : il manque des dossiers à côté de larp.exe."),
+        [CrashKind.BadOptions] = ("Un réglage d’options.ini bloque le démarrage", "Le journal indique le réglage en cause. Pour la limite d’images, seules 30, 40 et 60 sont acceptées. Le chemin du jeu se règle dans le launcher, pas dans options.ini."),
+        [CrashKind.GamePath] = ("Le jeu est introuvable", "Indique au launcher le fichier game_scarlett_master.exe, dans le dossier d’origine du jeu (à côté des fichiers .rpf)."),
+        [CrashKind.Breakpoint] = ("Le jeu s’est arrêté sur une erreur interne", "Choisis ci-dessous le problème qui ressemble le plus au tien, ou crée un rapport ZIP pour demander de l’aide."),
+        [CrashKind.TextureDatabase] = ("Un fichier de textures du jeu manque", "Le fichier des textures du jeu est absent ou abîmé. Recopie-le depuis ta copie du jeu, puis indique à nouveau le jeu au launcher."),
+        [CrashKind.Resolution] = ("Résolution non acceptée", "Remets la résolution par défaut, ou mets larp à jour : les versions récentes acceptent aussi le 1440p et l’ultra-large."),
+        [CrashKind.SeriesSNative] = ("Mode d’image « natif » incompatible avec Series S", "En mode Series S, choisis Qualité ou Performance pour l’upscaler. Pour garder le mode natif, passe en Series X."),
+        [CrashKind.ArchiveMount] = ("Des fichiers du jeu manquent", "Un fichier principal du jeu est absent ou mal nommé à côté de game_scarlett_master.exe. Recopie-le depuis ta copie du jeu."),
+        [CrashKind.ArchiveCopy] = ("Des fichiers du jeu sont abîmés", "Un fichier du jeu est incomplet, même si sa taille paraît bonne. Recopie les fichiers du jeu depuis ta copie d’origine."),
+        [CrashKind.Audio] = ("Plantage au démarrage à cause du son", "Mets larp à jour. Si ça continue, vérifie ta sortie audio par défaut dans Windows (casque ou haut-parleurs branchés)."),
+        [CrashKind.Watchdog] = ("Le jeu s’est figé 30 secondes puis s’est fermé", "Relance : les shaders déjà préparés sont gardés, ça passe souvent au deuxième essai. Si ça recommence, crée un rapport ZIP."),
+        [CrashKind.Controls] = ("Clavier, souris ou manette sans réponse", "Attends la fin de la préparation des shaders affichée à l’écran. Si la manette ne répond toujours pas, ferme Steam et DS4Windows puis réessaie."),
+        [CrashKind.GreyScreen] = ("Écran gris après la préparation", "Appuie sur Entrée, Start ou A pour ouvrir le menu. Si l’écran reste gris plusieurs minutes avec du son, crée un rapport ZIP."),
+        [CrashKind.WhiteScreen] = ("Écran blanc en plein écran", "Sur certains écrans 1440p, Alt+Entrée donne un écran blanc. Reste en fenêtré ou passe en Series S."),
+        [CrashKind.PhoneAudio] = ("Pas de voix pendant les appels", "Mets larp à jour. Si les sous-titres clignotent avec FSR, désactive la génération d’images."),
+        [CrashKind.Defender] = ("Alerte de l’antivirus Windows", "Vérifie que larp vient bien des versions officielles : le launcher contrôle l’empreinte de chaque version qu’il télécharge."),
+        [CrashKind.DisplaySignal] = ("L’écran perd le signal en plein écran", "Arrive surtout sur les écrans 240 Hz : mets larp à jour."),
+        [CrashKind.DualSense] = ("Gâchette R2 de la DualSense bloquée", "Mets larp à jour : les versions récentes relâchent les gâchettes à la fermeture du jeu."),
+        [CrashKind.CustomControls] = ("Touches personnalisées ignorées", "Change tes touches directement en jeu avec F10 → Controls : larp les enregistre au bon endroit."),
+        [CrashKind.Cache] = ("Les shaders se préparent à chaque lancement", "Lance toujours la même version depuis le launcher. Après certaines mises à jour, une nouvelle préparation est normale. Si ça arrive à chaque fois, un outil de nettoyage ou l’antivirus efface peut-être le cache."),
+        [CrashKind.WarmManifest] = ("Saccades alors que les shaders sont prêts", "L’index du cache est peut-être abîmé. Mets-le de côté (le jeu doit être fermé) : larp le reconstruira au prochain lancement."),
+        [CrashKind.FirstPerson] = ("Caméra bloquée à la première personne", "Appuie sur F7 en jeu, ou repasse à la troisième personne ci-dessous."),
+        [CrashKind.Shadows] = ("Ombres pixelisées ou qui scintillent", "Attends la fin de la préparation des shaders. Sinon, baisse les ombres ci-dessous ou passe en Series S."),
+        [CrashKind.Stutter] = ("Saccades régulières ou son qui craque", "Mets larp à jour, et active l’attente de compilation de 8 ms si les saccades arrivent en roulant."),
+        [CrashKind.SaveMigration] = ("Récupérer des sauvegardes d’un autre projet", "Copie ensemble les dossiers saves et storage de l’ancien projet dans le profil larp (jeu fermé). Sauvegarde d’abord ton profil actuel."),
+        [CrashKind.LinuxProton] = ("Problèmes sous Linux / Proton", "Utilise le paquet Linux de larp et ses scripts. Le guide de larp détaille les solutions."),
     };
 
     LarpRun lastRun;
@@ -80,7 +80,7 @@ public partial class MainWin
     StackPanel hardwareSuggestions;
     string queuedRepairDir;
     (string key, string value) queuedRepair;
-    bool nvProfileBusy;
+    bool nvProfileBusy, showTests;
 
     LarpCrash CurrentCrash => lastCrash != null && cur != null &&
         string.Equals(cur.Dir, lastCrash.VersionDirectory, StringComparison.OrdinalIgnoreCase) ? lastCrash : null;
@@ -150,7 +150,7 @@ public partial class MainWin
         }
         if (cfg.CoresTitle && cpu.CoresDetected && !cpu.CoresTitleOk)
             HardwareSuggestion($"Avec {cpu.Cores} cœurs physiques, larp peut répartir lui-même les 8 cœurs de la console.",
-                "Désactiver l’affinité par cœur", () => ApplyHardwarePerformance(() => cfg.CoresTitle = false));
+                "Laisser larp répartir les cœurs", () => ApplyHardwarePerformance(() => cfg.CoresTitle = false));
 
         if (cur == null)
         {
@@ -161,8 +161,8 @@ public partial class MainWin
         if (gpu.Vendor == "nvidia" && gpu.VramGb > 0)
         {
             int mb = ShaderHeapMb;
-            var actions = HardwareSuggestion("Le profil de shaders recommandé peut éviter la réinitialisation du pilote au chargement.",
-                $"Appliquer le profil NVIDIA · {mb:N0} Mo", async () => await SetShaderHeap(mb));
+            var actions = HardwareSuggestion("Le guide de larp conseille ce profil NVIDIA : il évite que la carte graphique décroche au chargement.",
+                $"Régler le profil NVIDIA ({mb:N0} Mo)", async () => { var r = await SetShaderHeap(mb); if (r != null) hardwareStatus.Text = r; });
             RepairButton("Vérifier le profil NVIDIA", () => VerifyShaderHeap(hardwareStatus), actions, hardwareStatus);
         }
 
@@ -174,7 +174,7 @@ public partial class MainWin
                 var options = Path.Combine(cur.Dir, "options.ini");
                 if (!cfg.SeriesS || cfg.Upscale == "native" || HardwareFixes.NeedsLowerBudget(Ops.ReadFlat(options, "stream_budget"), limit, out _))
                     HardwareSuggestion($"Le mode Series S et un budget de streaming plafonné à {limit:N0} Mo réduisent la pression sur les {Math.Round(gpu.VramGb)} Go de VRAM.",
-                        $"Appliquer Series S · {limit:N0} Mo max.", () =>
+                        $"Series S et streaming limité à {limit:N0} Mo", () =>
                         {
                             hardwareStatus.Text = ApplySafeMemoryFix(limit) ?? "Ces réglages sont déjà appliqués.";
                             RefreshHardwareSupport();
@@ -245,12 +245,97 @@ public partial class MainWin
             lastCrash = result;
         }
         lastRepair = null;
-        if (CurrentCrash != null && cfg.AutoCrashRepair && !Running && !busy)
-            lastRepair = ApplyKnownCrashFix(CurrentCrash);
         RefreshPlay();
         if (hardwarePanel.IsVisible) ShowCrashDiagnosis();
-        if (CurrentCrash != null && cfg.AutoCrashRepair && Vendor == "nvidia" && IsDeviceCrash(CurrentCrash.Kind))
-            await OfferShaderHeap(run);
+        if (CurrentCrash != null && cfg.AutoCrashRepair && !Running && !busy)
+            await ProposeCrashFix(CurrentCrash);
+    }
+
+    // Apres un arret reconnu : une fenetre explique la cause en clair et propose, en un clic, ce que le
+    // guide de larp conseille pour ce materiel. Rien n'est change sans l'accord du joueur ; une seule
+    // proposition par cause et par version.
+    async Task ProposeCrashFix(LarpCrash crash)
+    {
+        var install = cur;
+        if (install == null || !triedRepairs.Add(install.Dir + "|" + (IsDeviceCrash(crash.Kind) ? "device" : crash.Kind.ToString()))) return;
+        var (text, apply) = CrashFixPlan(crash, install, gpu, Vendor);
+        var buttons = apply.Count == 0 ? new[] { "Voir le dépannage", "Fermer" } : new[] { "Appliquer la solution", "Voir le détail", "Plus tard" };
+        int pick = Ask("Le jeu s’est arrêté", text, buttons);
+        if (apply.Count == 0) { if (pick == 0) OpenTroubleshooting(); return; }
+        if (pick == 1) { OpenTroubleshooting(); return; }
+        if (pick != 0 || cur != install || Running || busy) return;
+
+        var done = new List<string>();
+        foreach (var step in apply)
+        {
+            try { var r = await step(); if (!string.IsNullOrEmpty(r)) done.Add(r); }
+            catch (Exception ex) { done.Add("Une étape n’a pas pu être appliquée : " + ex.Message); }
+        }
+        lastRepair = done.Count == 0 ? "Ces réglages étaient déjà en place." : string.Join("\n", done) + "\nRelance le jeu pour essayer.";
+        RefreshAll();
+        if (hardwarePanel.IsVisible) ShowCrashDiagnosis();
+        Ask("Solution appliquée", lastRepair, "OK");
+    }
+
+    // Texte de la fenetre et etapes a appliquer, selon la cause et la carte graphique detectee.
+    (string text, List<Func<Task<string>>> apply) CrashFixPlan(LarpCrash crash, Install install, GpuInfo g, string vendor)
+    {
+        double vram = Math.Round(g.VramGb);
+        var steps = new List<string>();
+        var apply = new List<Func<Task<string>>>();
+        string cause;
+
+        if (IsDeviceCrash(crash.Kind))
+        {
+            cause = "La carte graphique a décroché pendant le jeu (le pilote s’est réinitialisé). C’est un problème connu de larp, que son guide sait corriger.";
+            if (vendor == "nvidia")
+            {
+                int mb = HardwareFixes.NvidiaShaderHeap(g);
+                steps.Add($"donner {mb:N0} Mo au profil de shaders NVIDIA de larp (Windows te demandera l’autorisation) ;");
+                apply.Add(async () => await SetShaderHeap(mb, false));
+            }
+            int limit = HardwareFixes.StreamingLimit(g);
+            if (limit > 0 && (vendor == "nvidia" || vendor == "amd"))
+            {
+                steps.Add($"passer en mode Series S avec un streaming limité à {limit:N0} Mo, plus léger pour les {vram} Go de ta carte ;");
+                apply.Add(() => Task.FromResult(ApplySafeMemoryFix(limit)));
+            }
+            if (vendor == "amd" && steps.Count == 0)
+                cause += "\n\nSur AMD, le guide conseille d’essayer la dernière version de test de larp et de mettre le cache de côté après un changement de pilote. Les deux se font dans Réglages → Dépannage.";
+        }
+        else if (crash.Kind == CrashKind.WaterTarget)
+        {
+            cause = "La carte graphique n’avait plus assez de mémoire.";
+            if (vram >= 6 && vram <= 8)
+            {
+                steps.Add("passer en mode Series S avec un streaming limité à 2 000 Mo ;");
+                apply.Add(() => Task.FromResult(ApplySafeMemoryFix(2000)));
+            }
+        }
+        else if (crash.Kind == CrashKind.Resolution)
+        {
+            cause = "Cette version de larp n’accepte pas la résolution choisie.";
+            steps.Add("remettre la résolution par défaut ;");
+            apply.Add(() => Task.FromResult(TryRemoveSetting(install.SettingsIni, "resolution") ? "Résolution par défaut rétablie." : null));
+        }
+        else if (crash.Kind == CrashKind.BadOptions && crash.Evidence == "game_dir")
+        {
+            cause = "Un ancien réglage du chemin du jeu dans options.ini empêche le démarrage.";
+            steps.Add("retirer ce réglage : le launcher indique déjà le jeu à larp ;");
+            apply.Add(() => Task.FromResult(TryRemoveSetting(Path.Combine(install.Dir, "options.ini"), "game_dir") ? "Ancien chemin du jeu retiré." : null));
+        }
+        else if (crash.Kind == CrashKind.SeriesSNative && cfg.SeriesS && cfg.Upscale == "native")
+        {
+            cause = "Le mode d’image « natif » plante en mode Series S.";
+            steps.Add("passer l’upscaler en Qualité ;");
+            apply.Add(() => { cfg.Upscale = "quality"; Custom(); return Task.FromResult("Upscaler en Qualité."); });
+        }
+        else cause = Help[crash.Kind].title + ".";
+
+        string text = cause + (steps.Count == 0
+            ? (cause.Contains("Dépannage") ? "" : "\n\nRien à corriger automatiquement. Les pistes de larp pour ce cas sont dans Réglages → Dépannage.")
+            : "\n\nLe guide de larp conseille de :\n" + string.Join("\n", steps.Select(x => "•  " + x)).TrimEnd(';', ' ') + ".\n\nTes réglages actuels sont sauvegardés avant le changement.");
+        return (text, apply);
     }
 
     void RefreshTroubleshooting()
@@ -260,15 +345,15 @@ public partial class MainWin
         var info = Help[kind];
         var detected = CurrentCrash;
         crashSummary.Text = detected == null ? "Choisis le symptôme à examiner."
-            : "Dernier lancement · " + Help[detected.Kind].title
-                + (detected.Code.HasValue ? $" · 0x{unchecked((uint)detected.Code.Value):X8} ({detected.Code})" : "")
-                + (detected.Evidence != null ? " · " + detected.Evidence : "");
+            : "Dernier lancement : " + Help[detected.Kind].title
+                + (detected.Code.HasValue ? $"  (code 0x{unchecked((uint)detected.Code.Value):X8})" : "");
 
         bool device = IsDeviceCrash(kind);
         crashAdvice.Text = device ? DeviceAdvice() : info.steps;
 
         var actions = crashActions;
         actions.Children.Clear();
+        var tests = new List<(string label, string key, string value)>();
         crashReport.IsEnabled = cur != null;
         if (kind == CrashKind.GamePath || kind == CrashKind.ArchiveMount || kind == CrashKind.TextureDatabase)
         {
@@ -283,15 +368,17 @@ public partial class MainWin
                 if (Vendor == "nvidia")
                 {
                     int mb = ShaderHeapMb;
-                    RepairButton($"Profil NVIDIA · {mb} Mo", async () => await SetShaderHeap(mb), actions);
+                    RepairButton($"Régler le profil NVIDIA ({mb:N0} Mo)", async () => { var r = await SetShaderHeap(mb); if (r != null) repairStatus.Text = r; }, actions);
                     RepairButton("Vérifier le profil NVIDIA", () => VerifyShaderHeap(repairStatus), actions);
                 }
-                RepairButton("Series S · streaming 2 500 Mo max.", () => ApplySeriesS(2500), actions);
+                int limit = HardwareFixes.StreamingLimit(gpu);
+                if (limit > 0) RepairButton($"Series S et streaming limité à {limit:N0} Mo", () => ApplySeriesS(limit), actions);
+                else RepairButton("Passer en Series S", () => ApplySeriesS(), actions);
                 if (Vendor == "amd") RepairButton("Mettre le cache de côté", SetCacheAside, actions);
-                TestButton("DRED", "LARP_D3D12_DRED", "1", actions);
-                TestButton("Sans byte views", "LARP_BYTE_VIEWS", "0", actions);
-                TestButton("Sans shaders de remplacement", "LARP_SHADER_REPLACE", "0", actions);
-                TestButton("Sans Agility SDK", "LARP_AGILITY", "0", actions);
+                tests.Add(("Journal détaillé de la carte graphique", "LARP_D3D12_DRED", "1"));
+                tests.Add(("Sans les vues d’octets", "LARP_BYTE_VIEWS", "0"));
+                tests.Add(("Sans les shaders corrigés de larp", "LARP_SHADER_REPLACE", "0"));
+                tests.Add(("Sans le runtime Direct3D fourni", "LARP_AGILITY", "0"));
             }
             if (kind == CrashKind.AmdShader)
             {
@@ -301,7 +388,7 @@ public partial class MainWin
             }
             if (kind == CrashKind.WaterTarget)
             {
-                RepairButton("Series S · streaming 2 000 Mo max.", () => ApplySeriesS(2000), actions);
+                RepairButton("Series S et streaming limité à 2 000 Mo", () => ApplySeriesS(2000), actions);
                 RepairButton("Paramètres de mémoire virtuelle", () => Process.Start("SystemPropertiesPerformance.exe"), actions);
             }
             if (kind == CrashKind.WaterTarget || kind == CrashKind.UnsupportedGpu)
@@ -319,9 +406,9 @@ public partial class MainWin
             if (kind == CrashKind.BadOptions)
             {
                 var options = Path.Combine(cur.Dir, "options.ini");
-                RepairButton("Retirer game_dir d’options.ini", () => RemoveSetting(options, "game_dir"), actions);
+                RepairButton("Retirer l’ancien chemin du jeu", () => RemoveSetting(options, "game_dir"), actions);
                 foreach (var rate in new[] { "30", "40", "60" })
-                    RepairButton($"Régler sur {rate} i/s", () =>
+                    RepairButton($"Limiter à {rate} images/s", () =>
                     {
                         EditIni(options, copy => Ops.WriteFlat(copy, "frame_rate", rate));
                         RebuildGame();
@@ -331,14 +418,14 @@ public partial class MainWin
             }
             if (kind == CrashKind.Watchdog)
             {
-                TestButton("Piles du watchdog", "LARP_STACKS_AT_KILL", "1", actions);
-                TestButton("Sans watchdog", "LARP_TITLE_WATCHDOG", "0", actions);
+                tests.Add(("Noter l’état du jeu au moment du blocage", "LARP_STACKS_AT_KILL", "1"));
+                tests.Add(("Sans la coupure au bout de 30 s", "LARP_TITLE_WATCHDOG", "0"));
             }
             if (kind == CrashKind.WarmManifest)
             {
-                TestButton("Vérification du cache", "LARP_WARM_MANIFEST", "verify", actions);
-                TestButton("Sans utiliser l’index du cache", "LARP_WARM_MANIFEST", "0", actions);
                 RepairButton("Mettre l’index du cache de côté", SetWarmManifestAside, actions);
+                tests.Add(("Vérifier l’index du cache", "LARP_WARM_MANIFEST", "verify"));
+                tests.Add(("Sans l’index du cache", "LARP_WARM_MANIFEST", "0"));
             }
             if (kind == CrashKind.Audio)
                 SmallBtn("Paramètres audio de Windows", () => OpenShell("ms-settings:sound"), actions);
@@ -371,7 +458,7 @@ public partial class MainWin
                 var controls = Path.Combine(cur.Dir, "controls.ini");
                 RepairButton("Créer ou ouvrir controls.ini", () => { EnsureControlsFile(controls); OpenText(controls); }, actions);
                 if (File.Exists(controls))
-                    TestButton("Utiliser ce controls.ini", "LARP_CONTROLS_INI", controls, actions);
+                    tests.Add(("Forcer ce controls.ini", "LARP_CONTROLS_INI", controls));
             }
             if (kind == CrashKind.SaveMigration)
             {
@@ -393,6 +480,21 @@ public partial class MainWin
             SmallBtn("Guide de transfert", () => OpenShell("https://github.com/larpcity/larp/blob/main/docs/setup-and-quickstart.md#4-migrating-game-saves-darner--victory--foxhound--larp"), actions);
         if (kind == CrashKind.LinuxProton)
             SmallBtn("Solutions Linux / Proton", () => OpenShell(LarpGuide + "#4-visual-audio--input-quirks"), actions);
+        if (tests.Count > 0)
+        {
+            var box = new StackPanel { Margin = new Thickness(0, 10, 0, 0) };
+            actions.Children.Add(box);
+            var toggle = new WrapPanel();
+            box.Children.Add(toggle);
+            SmallBtn(showTests ? "▴  Masquer les tests avancés" : "▾  Tests avancés (pour un rapport de bug)", () => { showTests = !showTests; RefreshTroubleshooting(); }, toggle);
+            if (showTests)
+            {
+                Muted("Un seul test à la fois : il s’applique au prochain lancement de cette version, puis tu peux l’annuler. Utile surtout pour un rapport de bug.", box).TextWrapping = TextWrapping.Wrap;
+                var row = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+                box.Children.Add(row);
+                foreach (var t in tests) TestButton(t.label, t.key, t.value, row);
+            }
+        }
         if (queuedRepair.key != null && string.Equals(queuedRepairDir, cur?.Dir, StringComparison.OrdinalIgnoreCase))
             SmallBtn("Annuler le prochain test", () =>
             {
@@ -404,33 +506,6 @@ public partial class MainWin
     }
 
     static bool IsDeviceCrash(CrashKind kind) => kind == CrashKind.DeviceRemoved || kind == CrashKind.DeviceHung;
-
-    string ApplyKnownCrashFix(LarpCrash crash)
-    {
-        double vram = Math.Round(gpu.VramGb);
-        string key = IsDeviceCrash(crash.Kind) ? "device" : crash.Kind.ToString();
-        if (!triedRepairs.Add(cur.Dir + "|" + key)) return null;
-        try
-        {
-            if (IsDeviceCrash(crash.Kind) && (Vendor == "nvidia" || Vendor == "amd") && vram >= 8 && vram <= 12)
-                return ApplySafeMemoryFix(2500);
-            if (crash.Kind == CrashKind.WaterTarget && vram >= 6 && vram <= 8)
-                return ApplySafeMemoryFix(2000);
-            if (crash.Kind == CrashKind.Resolution && TryRemoveSetting(cur.SettingsIni, "resolution"))
-                return "Correctif appliqué · résolution par défaut de la console.";
-            if (crash.Kind == CrashKind.BadOptions && crash.Evidence == "game_dir" &&
-                TryRemoveSetting(Path.Combine(cur.Dir, "options.ini"), "game_dir"))
-                return "Correctif appliqué · game_dir retiré d’options.ini. Le launcher utilisera le jeu sélectionné.";
-            if (crash.Kind == CrashKind.SeriesSNative && cfg.SeriesS && cfg.Upscale == "native")
-            {
-                cfg.Upscale = "quality";
-                Custom();
-                return "Correctif appliqué · mode Qualité pour l’upscaler au prochain démarrage.";
-            }
-        }
-        catch (Exception ex) { return "Le correctif n’a pas pu être appliqué entièrement. " + ex.Message; }
-        return null;
-    }
 
     string ApplySafeMemoryFix(int limit)
     {
@@ -450,39 +525,20 @@ public partial class MainWin
             Custom();
         }
         return lowerBudget || changeMode
-            ? $"Correctif appliqué · Series S et streaming à {(lowerBudget ? limit : mb)} Mo au prochain démarrage."
+            ? $"Mode Series S et streaming limité à {(lowerBudget ? limit : mb):N0} Mo."
             : null;
-    }
-
-    async Task OfferShaderHeap(LarpRun run)
-    {
-        var install = cur;
-        if (!triedRepairs.Add(install.Dir + "|nv-profile")) return;
-        try
-        {
-            var profile = await ReadShaderHeap(install);
-            if (lastRun != run || CurrentCrash == null || Running || busy || nvProfileBusy || !IsActive) return;
-            var value = Regex.Match(profile, @"(?im)^\s*larp\.exe:.*shader heap[^\r\n]*?\b(\d+)\s+MiB");
-            int target = ShaderHeapMb;
-            if (value.Success && int.TryParse(value.Groups[1].Value, out int mb) && mb < target)
-                await SetShaderHeap(target);
-        }
-        catch (Exception ex)
-        {
-            if (lastRun != run || CurrentCrash == null) return;
-            lastRepair = (lastRepair == null ? "" : lastRepair + "\n") + "Vérification du profil NVIDIA indisponible. " + ex.Message;
-            if (hardwarePanel.IsVisible) repairStatus.Text = lastRepair;
-        }
     }
 
     int ShaderHeapMb => HardwareFixes.NvidiaShaderHeap(gpu);
 
     string DeviceAdvice()
     {
+        int limit = HardwareFixes.StreamingLimit(gpu);
+        string mem = limit > 0 ? $" Avec les {Math.Round(gpu.VramGb)} Go de ta carte, passe aussi en mode Series S avec un streaming limité à {limit:N0} Mo." : "";
         string steps = Vendor == "nvidia"
-            ? $"Applique le profil de shaders NVIDIA de {ShaderHeapMb} Mo, puis vérifie la valeur. Si le PC dispose de 8 à 12 Go de VRAM, essaie aussi Series S avec 2 500 Mo de streaming. Vérifie Resizable BAR dans le BIOS et la planification GPU accélérée dans Windows."
-            : "Essaie Series S. Avec 8 à 12 Go de VRAM, limite le streaming à 2 500 Mo. Sur AMD, essaie une version de test récente et mets le cache de côté après un changement de pilote ou de version.";
-        return steps + "\n\nSi le problème revient, lance un seul test à la fois. DRED enrichit le journal sans changer le rendu. Les autres tests isolent les vues de buffers, les shaders de remplacement ou le runtime Direct3D. Relance le jeu après avoir choisi un test.";
+            ? $"Le guide de larp conseille de donner {ShaderHeapMb:N0} Mo au profil de shaders NVIDIA (Windows demande l’autorisation une fois).{mem} Vérifie aussi que Resizable BAR est activé dans le BIOS."
+            : $"Le guide de larp conseille d’essayer la dernière version de test AMD et de mettre le cache de côté après un changement de pilote.{mem}";
+        return steps + "\n\nSi le problème revient, les tests avancés aident à trouver la cause pour un rapport de bug.";
     }
 
     void RepairButton(string label, Action fix, Panel panel, TextBlock status = null) => SmallBtn(label, () =>
@@ -632,12 +688,11 @@ public partial class MainWin
         Process.Start("notepad.exe", $"\"{path}\"");
     }
 
-    async Task SetShaderHeap(int mb)
+    async Task<string> SetShaderHeap(int mb, bool confirm = true)
     {
-        if (cur == null || Running || busy || nvProfileBusy) return;
-        var ok = MessageBox.Show(this, $"Attribuer {mb} Mo au profil de shaders NVIDIA de larp ? Windows demandera l’accès administrateur.",
-            "Profil NVIDIA", MessageBoxButton.YesNo, MessageBoxImage.Question);
-        if (ok != MessageBoxResult.Yes) return;
+        if (cur == null || Running || busy || nvProfileBusy) return null;
+        if (confirm && MessageBox.Show(this, $"Donner {mb} Mo au profil de shaders NVIDIA de larp ? Windows demandera ton autorisation.",
+            "Profil NVIDIA", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return null;
         nvProfileBusy = true;
         try
         {
@@ -647,14 +702,17 @@ public partial class MainWin
             });
             if (p == null) throw new InvalidOperationException("Impossible de lancer nv-profile.");
             await Task.Run(() => p.WaitForExit());
-            MessageBox.Show(this, p.ExitCode == 0 ? "Profil NVIDIA mis à jour. Tu peux vérifier sa valeur avant de relancer."
-                : $"nv-profile a renvoyé le code {p.ExitCode}.", "Profil NVIDIA");
+            var msg = p.ExitCode == 0 ? $"Profil NVIDIA réglé sur {mb:N0} Mo." : $"Le profil NVIDIA n’a pas pu être réglé (code {p.ExitCode}).";
+            if (confirm) MessageBox.Show(this, msg, "Profil NVIDIA");
+            return msg;
         }
         catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
         {
-            MessageBox.Show(this, "Demande administrateur annulée.", "Profil NVIDIA");
+            const string msg = "Profil NVIDIA non modifié : l’autorisation de Windows a été refusée.";
+            if (confirm) MessageBox.Show(this, msg, "Profil NVIDIA");
+            return msg;
         }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Profil NVIDIA"); }
+        catch (Exception ex) { if (confirm) MessageBox.Show(this, ex.Message, "Profil NVIDIA"); return "Profil NVIDIA : " + ex.Message; }
         finally { nvProfileBusy = false; }
     }
 

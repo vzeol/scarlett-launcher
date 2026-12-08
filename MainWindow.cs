@@ -45,7 +45,7 @@ public static class Program
                     if (page == "Set") w.SizeToContentForCapture();
                     await Task.Delay(300);
                     w.Capture(Path.Combine(args[1], page + ".png"));
-                    if (page == "Upd") { w.CaptureVersionList(Path.Combine(args[1], "UpdVersions.png")); w.CaptureAsk(Path.Combine(args[1], "Ask.png")); }
+                    if (page == "Upd") { w.CaptureVersionList(Path.Combine(args[1], "UpdVersions.png")); w.CaptureAsk(Path.Combine(args[1], "Ask.png")); w.CaptureCrashAsk(Path.Combine(args[1], "CrashNvidia12.png"), "nvidia", 12); w.CaptureCrashAsk(Path.Combine(args[1], "CrashNvidia8.png"), "nvidia", 8); w.CaptureCrashAsk(Path.Combine(args[1], "CrashAmd16.png"), "amd", 16); }
                 }
                 w.ShowTab("launcher");
                 await Task.Delay(300);
@@ -509,7 +509,7 @@ public partial class MainWin : Window
         var crash = CurrentCrash;
         if (crash != null)
         {
-            st.Text = Help[crash.Kind].title + (crash.Code.HasValue ? $" · 0x{unchecked((uint)crash.Code.Value):X8}" : "");
+            st.Text = "Dernier lancement : " + Help[crash.Kind].title.Substring(0, 1).ToLowerInvariant() + Help[crash.Kind].title.Substring(1);
             st.Foreground = BadBrush;
             F<Button>("CrashBtn").Visibility = Visibility.Visible;
             return;

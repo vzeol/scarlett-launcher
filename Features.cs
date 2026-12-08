@@ -769,7 +769,7 @@ public partial class MainWin
         Row("testver", "Me proposer aussi les versions bêta de larp", "Plus récentes mais parfois des bugs. Sinon seules les versions stables sont proposées. Toutes restent au choix dans la liste des versions", v => { cfg.TestVersions = v; cfg.Save(); _ = CheckUpdates(); });
         if (Presence.Available)
             Row("discord", "Afficher « Joue à Scarlett » sur Discord", "Pendant une partie, avec le temps de jeu. Marche avec l'appli Discord (ou Serein) ouverte sur ce PC", v => { cfg.DiscordStatus = v; cfg.Save(); });
-        Row("autorepair", "Appliquer les correctifs de crash connus", "Ajuste les réglages larp quand le diagnostic correspond. Le profil NVIDIA demande une confirmation.", v => { cfg.AutoCrashRepair = v; cfg.Save(); });
+        Row("autorepair", "Proposer une solution quand le jeu plante", "Si la cause est connue, le launcher l’explique et propose la solution du guide de larp. Rien ne change sans ton accord", v => { cfg.AutoCrashRepair = v; cfg.Save(); });
         Row("autoupd", "Installer tout seul les mises à jour du launcher", "Au démarrage, jamais pendant une partie", v => { cfg.AutoUpdateLauncher = v; cfg.Save(); });
     }
 
@@ -930,10 +930,20 @@ public partial class MainWin
     }
 
     // Verification : rend la fenetre de question en PNG sans l'afficher a l'ecran.
-    public void CaptureAsk(string png)
+    public void CaptureAsk(string png) => CaptureAsk(png, "Nouvelle version de larp", "larp v1.2.1 (version stable) est disponible pour ta carte AMD.\nTu utilises : larp v1.2.0.\n\nElle s'installe à côté : ta version actuelle, tes réglages et tes saves sont gardés, tu peux revenir en arrière.",
+        new[] { "Voir la nouvelle version", "Plus tard", "Ignorer cette version" });
+
+    // Verification : fenetre proposee apres un crash simule (carte graphique qui decroche).
+    public void CaptureCrashAsk(string png, string vendor, double vramGb)
     {
-        var w = MakeAsk("Nouvelle version de larp", "larp v1.2.1 (version stable) est disponible pour ta carte AMD.\nTu utilises : larp v1.2.0.\n\nElle s'installe à côté : ta version actuelle, tes réglages et tes saves sont gardés, tu peux revenir en arrière.",
-            new[] { "Voir la nouvelle version", "Plus tard", "Ignorer cette version" }, n => { });
+        var crash = LarpCrash.Diagnose(cur?.Dir ?? "", vendor, unchecked((int)0x887A0005), "", "", "");
+        var (text, apply) = CrashFixPlan(crash, cur, new GpuInfo { Vendor = vendor, VramGb = vramGb }, vendor);
+        CaptureAsk(png, "Le jeu s’est arrêté", text, apply.Count == 0 ? new[] { "Voir le dépannage", "Fermer" } : new[] { "Appliquer la solution", "Voir le détail", "Plus tard" });
+    }
+
+    void CaptureAsk(string png, string title, string text, string[] buttons)
+    {
+        var w = MakeAsk(title, text, buttons, n => { });
         w.Owner = null; w.WindowStartupLocation = WindowStartupLocation.Manual; w.Left = -4000; w.Top = 0; w.ShowActivated = false;
         w.Show(); w.UpdateLayout();
         var el = (FrameworkElement)w.Content;
