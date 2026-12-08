@@ -145,6 +145,7 @@ public partial class MainWin
     void BuildJournalButtons()
     {
         var w = F<WrapPanel>("JrnButtons");
+        SmallBtn("Dépannage", OpenTroubleshooting, w);
         SmallBtn("Créer un rapport de bug (zip)", async () => await MakeReport(), w);
         SmallBtn("Ouvrir le dossier des logs", () => { if (cur != null) { Directory.CreateDirectory(cur.LogsDir); Process.Start("explorer.exe", $"\"{cur.LogsDir}\""); } }, w);
         Button filter = null;
@@ -195,27 +196,38 @@ public partial class MainWin
         if (cur == null) return;
         var st = F<TextBlock>("JrnStatus");
         st.Text = "Création du rapport…";
+        var install = cur;
         var before = DateTime.Now.AddSeconds(-2);
-        var psi = new ProcessStartInfo(Path.Combine(cur.Dir, "bin", "larp.exe"), "zip-logs")
+        var psi = new ProcessStartInfo(Path.Combine(install.Dir, "bin", "larp.exe"), "zip-logs")
         {
-            WorkingDirectory = cur.Dir, UseShellExecute = false, CreateNoWindow = true,
+            WorkingDirectory = install.Dir, UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardOutput = true, RedirectStandardError = true,
         };
-        psi.EnvironmentVariables["LARP_DATA_DIR"] = Path.Combine(cur.Dir, "data");
-        psi.EnvironmentVariables["LARP_CACHE_DIR"] = Path.Combine(cur.Dir, "cache");
-        var outText = await Task.Run(() =>
+        psi.EnvironmentVariables["LARP_DATA_DIR"] = Path.Combine(install.Dir, "data");
+        psi.EnvironmentVariables["LARP_CACHE_DIR"] = Path.Combine(install.Dir, "cache");
+        string outText;
+        try
         {
             using var p = Process.Start(psi);
-            var o = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
-            p.WaitForExit(60000);
-            return o;
-        });
+            var output = p.StandardOutput.ReadToEndAsync();
+            var errors = p.StandardError.ReadToEndAsync();
+            if (!await Task.Run(() => p.WaitForExit(60000)))
+            {
+                p.Kill();
+                st.Text = "La création du rapport a dépassé 60 secondes.";
+                return;
+            }
+            outText = string.Join("\n", await Task.WhenAll(output, errors));
+        }
+        catch (Exception ex) { st.Text = "Impossible de créer le rapport. " + ex.Message; return; }
         var m = Regex.Match(outText, @"[A-Za-z]:\\[^\r\n""]+?\.zip");
-        var zip = m.Success ? m.Value.Trim() : Directory.EnumerateFiles(cur.Dir, "*.zip", SearchOption.AllDirectories)
-            .Where(f => File.GetLastWriteTime(f) >= before).OrderByDescending(File.GetLastWriteTime).FirstOrDefault();
+        var zip = m.Success ? m.Value.Trim() : null;
+        if (!File.Exists(zip) && Directory.Exists(install.LogsDir))
+            zip = Directory.EnumerateFiles(install.LogsDir, "larp-logs-*.zip")
+                .Where(f => File.GetLastWriteTime(f) >= before).OrderByDescending(File.GetLastWriteTime).FirstOrDefault();
         if (zip != null && File.Exists(zip))
         {
-            st.Text = "Rapport créé (sans ton nom d'utilisateur Windows) : " + zip + ". Joins-le à un signalement sur github.com/larpcity/larp/issues.";
+            st.Text = "Rapport créé : " + zip + ". Relis le contenu du ZIP avant de le partager.";
             Process.Start("explorer.exe", $"/select,\"{zip}\"");
         }
         else st.Text = "Rapport non trouvé. Sortie de larp : " + outText.Trim();
@@ -240,7 +252,11 @@ public partial class MainWin
                 if (await Task.Run(() => p.WaitForExit(20000))) continue;
                 var force = MessageBox.Show("Le jeu ne se ferme pas tout seul. Forcer la fermeture ?\n\n(Non = attendre encore.)",
                     "Scarlett Launcher", MessageBoxButton.YesNo, MessageBoxImage.Warning);
-                if (force == MessageBoxResult.Yes) p.Kill();
+                if (force == MessageBoxResult.Yes)
+                {
+                    p.Kill();
+                    if (lastRun != null) lastRun.ForcedClose = true;
+                }
             }
             catch { }
         }
@@ -748,11 +764,12 @@ public partial class MainWin
         var t = new WrapPanel();
         panel.Children.Add(t);
         SmallBtn("Relancer l'assistant de configuration", () => { Show("Setup"); RefreshSetup(); }, t);
-        nvBtn = SmallBtn("Corriger les crashs « Device Lost » (NVIDIA)", NvProfile, t);
+        nvBtn = SmallBtn("Corriger les crashs « Device Lost » (NVIDIA)", async () => await SetShaderHeap(ShaderHeapMb), t);
         Row("shortcut", "Raccourci sur le bureau", "Pour ouvrir le launcher sans aller le chercher. Suit le launcher si tu déplaces son dossier", v => { if (!SetShortcut(v)) RefreshExtras(); });
         Row("testver", "Me proposer aussi les versions bêta de larp", "Plus récentes mais parfois des bugs. Sinon seules les versions stables sont proposées. Toutes restent au choix dans la liste des versions", v => { cfg.TestVersions = v; cfg.Save(); _ = CheckUpdates(); });
         if (Presence.Available)
             Row("discord", "Afficher « Joue à Scarlett » sur Discord", "Pendant une partie, avec le temps de jeu. Marche avec l'appli Discord (ou Serein) ouverte sur ce PC", v => { cfg.DiscordStatus = v; cfg.Save(); });
+        Row("autorepair", "Appliquer les correctifs de crash connus", "Ajuste les réglages larp quand le diagnostic correspond. Le profil NVIDIA demande une confirmation.", v => { cfg.AutoCrashRepair = v; cfg.Save(); });
         Row("autoupd", "Installer tout seul les mises à jour du launcher", "Au démarrage, jamais pendant une partie", v => { cfg.AutoUpdateLauncher = v; cfg.Save(); });
     }
 
@@ -764,6 +781,7 @@ public partial class MainWin
         syncing = true;
         switches["autobackup"].IsChecked = cfg.AutoBackup;
         switches["autoupd"].IsChecked = cfg.AutoUpdateLauncher;
+        switches["autorepair"].IsChecked = cfg.AutoCrashRepair;
         switches["shortcut"].IsChecked = HasShortcut;
         switches["testver"].IsChecked = cfg.TestVersions;
         if (switches.ContainsKey("discord")) switches["discord"].IsChecked = cfg.DiscordStatus;
@@ -892,21 +910,6 @@ public partial class MainWin
             return true;
         }
         catch (Exception ex) { MessageBox.Show("Impossible de modifier le raccourci : " + ex.Message, "Scarlett Launcher"); return false; }
-    }
-
-    void NvProfile()
-    {
-        if (cur == null) return;
-        var ok = MessageBox.Show("Régler le pilote NVIDIA pour larp (mémoire des shaders à 2048 Mo) ?\n\nÇa évite les plantages « Device Lost » (0x887A0005). Windows va demander l'accès administrateur. Ça ne touche qu'un profil du pilote créé pour larp.",
-            "Scarlett Launcher", MessageBoxButton.YesNo, MessageBoxImage.Question);
-        if (ok != MessageBoxResult.Yes) return;
-        try
-        {
-            using var p = Process.Start(new ProcessStartInfo(Path.Combine(cur.Dir, "bin", "larp.exe"), "nv-profile --mb 2048") { UseShellExecute = true, Verb = "runas", WorkingDirectory = cur.Dir, WindowStyle = ProcessWindowStyle.Hidden });
-            p.WaitForExit(60000);
-            MessageBox.Show(p.ExitCode == 0 ? "Pilote NVIDIA réglé." : $"larp a répondu avec le code {p.ExitCode}.", "Scarlett Launcher");
-        }
-        catch (System.ComponentModel.Win32Exception) { MessageBox.Show("Annulé (accès administrateur refusé).", "Scarlett Launcher"); }
     }
 
     async Task MaybeAutoUpdate()

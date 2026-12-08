@@ -38,7 +38,7 @@ public static class Program
             w.ContentRendered += async (s, e) =>
             {
                 await Task.Delay(2500);
-                foreach (var page in new[] { "Home", "Upd", "Journal", "Setup", "Set" })
+                foreach (var page in new[] { "Home", "Upd", "Journal", "Troubleshoot", "Setup", "Set" })
                 {
                     w.ShowPage(page);
                     await Task.Delay(300);
@@ -171,6 +171,8 @@ public partial class MainWin : Window
             <GradientStop Color='#FF4F8B' Offset='0'/><GradientStop Color='#FF7A5C' Offset='1'/></LinearGradientBrush></Button.Background>
         </Button>
         <TextBlock x:Name='Status' Foreground='#9A93A8' FontSize='13' HorizontalAlignment='Center' TextAlignment='Center' Margin='0,14,0,0' MaxWidth='440'/>
+        <Button x:Name='CrashBtn' Style='{StaticResource Btn}' Content='Voir le diagnostic' Visibility='Collapsed'
+                HorizontalAlignment='Center' Margin='0,10,0,0'/>
         <TextBlock Foreground='#6F6880' FontSize='12' HorizontalAlignment='Center' TextAlignment='Center' Margin='0,10,0,0' MaxWidth='440' TextWrapping='Wrap' Text='En jeu, appuie sur F10 pour ouvrir le menu de larp : graphismes, touches du clavier, manette et plus.'/>
       </StackPanel>
       <Grid Grid.Row='1'>
@@ -228,6 +230,20 @@ public partial class MainWin : Window
         <TextBlock x:Name='JrnStatus' Foreground='#9A93A8' FontSize='12.5' Margin='0,6,0,0'/>
       </StackPanel>
     </Grid>
+
+    <ScrollViewer x:Name='Troubleshoot' Grid.Row='1' Visibility='Collapsed' VerticalScrollBarVisibility='Auto' Padding='28,20,22,20'>
+      <StackPanel MaxWidth='680'>
+        <Button x:Name='TroubleshootBack' Style='{StaticResource Link}' HorizontalAlignment='Left' Content='‹ Accueil' Margin='0,0,0,18'/>
+        <TextBlock Text='Dépannage' FontSize='26' FontWeight='SemiBold'/>
+        <TextBlock x:Name='CrashSummary' Foreground='#FFB454' Margin='0,8,0,16'/>
+        <TextBlock Text='Symptôme' Margin='0,0,0,5'/>
+        <ComboBox x:Name='CrashTopic' Padding='8,5'/>
+        <TextBlock x:Name='CrashAdvice' Margin='0,16,0,12' LineHeight='21'/>
+        <WrapPanel x:Name='CrashActions'/>
+        <TextBlock x:Name='RepairStatus' Foreground='#FFB454' Margin='0,4,0,12'/>
+        <WrapPanel x:Name='CrashReportActions'/>
+      </StackPanel>
+    </ScrollViewer>
 
     <!-- Assistant de premier lancement -->
     <ScrollViewer x:Name='Setup' Grid.Row='1' Visibility='Collapsed' VerticalScrollBarVisibility='Auto' Padding='28,20,22,20'>
@@ -387,6 +403,7 @@ public partial class MainWin : Window
 
         BuildSettings();
         BuildExtras();
+        BuildTroubleshooting();
         BuildVersionPicker();
         RefreshSelf();
         RefreshAll();
@@ -432,6 +449,7 @@ public partial class MainWin : Window
         if (page == "Upd") FillUpdatePage();
         if (page == "Journal") RefreshJournal(true);
         if (page == "Setup") RefreshSetup();
+        if (page == "Troubleshoot") RefreshTroubleshooting();
         if (page == "Set") RefreshPad();
         Show(page);
     }
@@ -457,7 +475,7 @@ public partial class MainWin : Window
 
     void Show(string page)
     {
-        foreach (var p in new[] { "Home", "Upd", "Set", "Journal", "Setup" }) F<FrameworkElement>(p).Visibility = p == page ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var p in new[] { "Home", "Upd", "Set", "Journal", "Troubleshoot", "Setup" }) F<FrameworkElement>(p).Visibility = p == page ? Visibility.Visible : Visibility.Collapsed;
     }
 
     // ---------------- Accueil
@@ -475,6 +493,7 @@ public partial class MainWin : Window
     void RefreshPlay()
     {
         var play = F<Button>("PlayBtn");
+        F<Button>("CrashBtn").Visibility = Visibility.Collapsed;
         var st = F<TextBlock>("Status");
         st.Foreground = new SolidColorBrush(Color.FromRgb(0x9A, 0x93, 0xA8));
         if (busy) { play.Content = "Installation…"; play.IsEnabled = false; return; }
@@ -491,6 +510,14 @@ public partial class MainWin : Window
         var err = Ops.CheckGame(cfg.GameExe);
         if (err != null) { play.Content = "Choisir le jeu"; st.Text = err; st.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x6B)); return; }
         play.Content = "▶  Jouer";
+        var crash = CurrentCrash;
+        if (crash != null)
+        {
+            st.Text = Help[crash.Kind].title + (crash.Code.HasValue ? $" · 0x{unchecked((uint)crash.Code.Value):X8}" : "");
+            st.Foreground = BadBrush;
+            F<Button>("CrashBtn").Visibility = Visibility.Visible;
+            return;
+        }
         var warn = Vendor != "" && cur.Flavor != Vendor && cur.Flavor != "both" && Vendor != "intel" ? $"  ·  attention : version faite pour {(cur.Flavor == "amd" ? "AMD" : "NVIDIA")}" : "";
         st.Text = "Prêt  ·  jeu trouvé" + PlaytimeText() + warn;
     }
@@ -515,10 +542,13 @@ public partial class MainWin : Window
         if (r || r != wasRunning) RefreshPlay();
         if (r != wasRunning) { OnRunningChanged(r); wasRunning = r; RefreshSettings(); RebuildGame(); RebuildKeys(); Freeze(r); }
         if (F<FrameworkElement>("Journal").Visibility == Visibility.Visible && r) RefreshJournal(false);
+        if (!r) _ = CollectCrash();
     }
 
     async Task OnPlay()
     {
+        if (nvProfileBusy) return;
+        if (!Running) await CollectCrash();
         if (Running)
         {
             await CloseGameNicely();
@@ -539,7 +569,13 @@ public partial class MainWin : Window
             Ops.WriteEnvBlock(cur, cfg);
             Ops.ApplyGraphics(cur, cfg, Vendor);
             log = new Ops.LogState();
-            gameProc = Ops.Launch(cur, cfg.SeriesS);
+            var run = new LarpRun(cur, Vendor);
+            bool useTest = string.Equals(queuedRepairDir, cur.Dir, StringComparison.OrdinalIgnoreCase);
+            gameProc = Ops.Launch(cur, cfg.SeriesS, run, useTest ? queuedRepair : default);
+            lastRun = run;
+            lastCrash = null;
+            F<Button>("CrashBtn").Visibility = Visibility.Collapsed;
+            if (useTest) { queuedRepair = default; queuedRepairDir = null; }
             F<TextBlock>("Status").Text = "Lancement…";
             F<Button>("PlayBtn").Content = "■  Fermer le jeu";
         }

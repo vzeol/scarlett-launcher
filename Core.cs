@@ -25,7 +25,7 @@ namespace ScarlettLauncher;
 public static class SelfUpdate
 {
     // A changer a chaque release (tag GitHub "v" + cette valeur).
-    public const string VersionText = "1.4.8";
+    public const string VersionText = "1.4.9";
     public const string Repo = "vzeol/scarlett-launcher";
 
     public static Version Current => typeof(SelfUpdate).Assembly.GetName().Version;
@@ -112,6 +112,7 @@ public class Config
     public bool WinMax { get; set; }
     public bool AutoUpdateLauncher { get; set; }
     public bool AutoBackup { get; set; } = true;
+    public bool AutoCrashRepair { get; set; } = true;
     public bool DiscordStatus { get; set; } = true;
     public Dictionary<string, double> Playtime { get; set; } = new();
     public bool TestVersions { get; set; }
@@ -816,7 +817,7 @@ public static class Ops
     }
 
     // ---- Lancement et etat du jeu
-    public static Process Launch(Install i, bool seriesS)
+    internal static Process Launch(Install i, bool seriesS, LarpRun run, (string key, string value) test)
     {
         var psi = new ProcessStartInfo("powershell.exe",
             $"-NoProfile -ExecutionPolicy Bypass -File \"{i.LaunchPs1}\"" + (seriesS ? " -SeriesS" : ""))
@@ -824,8 +825,25 @@ public static class Ops
             WorkingDirectory = i.Dir,
             UseShellExecute = false,
             CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
         };
-        return Process.Start(psi);
+        if (test.key != null) psi.EnvironmentVariables[test.key] = test.value;
+        var process = new Process { StartInfo = psi };
+        process.OutputDataReceived += (sender, e) => run.AddOutput(e.Data);
+        process.ErrorDataReceived += (sender, e) => run.AddOutput(e.Data);
+        try
+        {
+            process.Start();
+            process.BeginOutputReadLine();
+            process.BeginErrorReadLine();
+            return process;
+        }
+        catch
+        {
+            process.Dispose();
+            throw;
+        }
     }
 
     public static Process[] Larps() => Process.GetProcessesByName("larp");

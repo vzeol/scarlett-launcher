@@ -18,6 +18,12 @@ Une seule fenêtre : **Jouer**, **mises à jour** de larp, **réglages**. Aucun 
 - Mettre ses saves de côté pour recommencer une partie (déplacées, jamais supprimées).
 - **Se met à jour tout seul** depuis les releases de ce dépôt (empreinte SHA-256 vérifiée) : un clic, il se ferme et se rouvre. Sans fenêtre : `"Scarlett Launcher.exe" --update-now`.
 
+## Dépannage
+
+Après un arrêt inattendu d’une partie démarrée dans le launcher, **Voir le diagnostic** affiche le code de sortie et le correctif correspondant quand les journaux permettent de l’identifier. **Journal et rapport de bug → Dépannage** donne aussi accès aux solutions sans ouvrir le site de larp.
+
+Pour un crash NVIDIA sur une carte de 12 Go avec le code 0x887A0005, le launcher applique le mode Series S avec au plus 2 500 Mo de streaming. Le profil de shaders de 2 048 Mo demande une confirmation administrateur. Les correctifs automatiques se règlent dans l’onglet Launcher. Les tests de diagnostic s’appliquent au prochain lancement de la version sélectionnée. Les modifications d’INI conservent une copie initiale et le cache peut être déplacé de côté.
+
 ## Compiler
 
 Windows 10/11 avec .NET Framework 4.8 (déjà présent) et le compilateur C# de Visual Studio Build Tools 2022 :
