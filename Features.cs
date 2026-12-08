@@ -239,27 +239,25 @@ public partial class MainWin
 
     async Task CloseGameNicely()
     {
-        var ok = MessageBox.Show("Fermer le jeu ?\n\nSauvegarde d'abord en jeu : ce qui n'est pas sauvegardé sera perdu.",
+        // larp ne sait pas se fermer sur demande : si on ferme sa fenetre, il en recree une et le jeu continue.
+        // On arrete donc le jeu directement, apres avoir demande de sauvegarder.
+        var ok = MessageBox.Show("Fermer le jeu ?\n\nSauvegarde d'abord en jeu et attends que l'icône de sauvegarde disparaisse : "
+            + "ce qui n'est pas sauvegardé sera perdu.\n\n(Tu peux aussi quitter depuis le menu du jeu.)",
             "Scarlett Launcher", MessageBoxButton.YesNo, MessageBoxImage.Question);
         if (ok != MessageBoxResult.Yes) return;
         F<Button>("PlayBtn").IsEnabled = false;
         F<TextBlock>("Status").Text = "Fermeture du jeu…";
+        if (lastRun != null) lastRun.ForcedClose = true; // pas de fenetre "le jeu a plante" apres
         foreach (var p in Ops.Larps())
         {
             try
             {
-                p.CloseMainWindow();
-                if (await Task.Run(() => p.WaitForExit(20000))) continue;
-                var force = MessageBox.Show("Le jeu ne se ferme pas tout seul. Forcer la fermeture ?\n\n(Non = attendre encore.)",
-                    "Scarlett Launcher", MessageBoxButton.YesNo, MessageBoxImage.Warning);
-                if (force == MessageBoxResult.Yes)
-                {
-                    p.Kill();
-                    if (lastRun != null) lastRun.ForcedClose = true;
-                }
+                p.Kill();
+                await Task.Run(() => p.WaitForExit(10000));
             }
             catch { }
         }
+        F<Button>("PlayBtn").IsEnabled = true;
         RefreshPlay();
     }
 

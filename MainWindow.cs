@@ -170,10 +170,11 @@ public partial class MainWin : Window
           <Button.Background><LinearGradientBrush StartPoint='0,0' EndPoint='1,0'>
             <GradientStop Color='#FF4F8B' Offset='0'/><GradientStop Color='#FF7A5C' Offset='1'/></LinearGradientBrush></Button.Background>
         </Button>
-        <TextBlock x:Name='Status' Foreground='#9A93A8' FontSize='13' HorizontalAlignment='Center' TextAlignment='Center' Margin='0,14,0,0' MaxWidth='440'/>
+        <TextBlock x:Name='Status' Foreground='#9A93A8' FontSize='13' HorizontalAlignment='Center' TextAlignment='Center' TextWrapping='Wrap' Margin='0,14,0,0' MaxWidth='440'/>
         <Button x:Name='CrashBtn' Style='{StaticResource Btn}' Content='Voir le diagnostic' Visibility='Collapsed'
                 HorizontalAlignment='Center' Margin='0,10,0,0'/>
         <TextBlock Foreground='#6F6880' FontSize='12' HorizontalAlignment='Center' TextAlignment='Center' Margin='0,10,0,0' MaxWidth='440' TextWrapping='Wrap' Text='En jeu, appuie sur F10 pour ouvrir le menu de larp : graphismes, touches du clavier, manette et plus.'/>
+        <Border x:Name='SpecCard' Background='#1A1622' CornerRadius='10' Padding='18,12' Margin='0,22,0,0' HorizontalAlignment='Center'/>
       </StackPanel>
       <Grid Grid.Row='1'>
         <Button x:Name='LogsBtn' Style='{StaticResource Link}' HorizontalAlignment='Left' Content='Journal et rapport de bug'/>
@@ -391,6 +392,7 @@ public partial class MainWin : Window
         if (cur != null) Ops.ReadGraphicsInto(cur, cfg);
         if (cfg.Preset == "") AutoPresetIfNew();
         MigrateOldPresets();
+        SeedWarmedModes();
         cfg.Save();
         InitWindow();
         FixShortcut();
@@ -483,6 +485,7 @@ public partial class MainWin : Window
     {
         var console = cfg.SeriesS ? "Xbox Series S" : "Xbox Series X";
         F<TextBlock>("SubLine").Text = $"{gpu.Name}  ·  {console}  ·  {PresetLabel(cfg.Preset)}";
+        BuildSpecCard();
         F<TextBlock>("VerPill").Text = cur == null ? "Aucune version installée" : cur.Label + CurKind() + "   ▾";
         RefreshUpdPill();
         RefreshPlay();
@@ -499,8 +502,10 @@ public partial class MainWin : Window
         if (Running)
         {
             play.Content = "■  Fermer le jeu";
+            bool wasReady = log.Ready;
             if (cur != null) Ops.ReadLog(cur, log);
-            st.Text = (log.Ready ? "En jeu" : "Démarrage, préparation des shaders… (long au premier lancement après une mise à jour)")
+            if (log.Ready && !wasReady) OnGameReady();
+            st.Text = (log.Ready ? "En jeu" : WarmupStatus())
                       + (log.Pad != null ? $"  ·  manette : {log.Pad}" : "");
             return;
         }
@@ -517,7 +522,7 @@ public partial class MainWin : Window
             return;
         }
         var warn = Vendor != "" && cur.Flavor != Vendor && cur.Flavor != "both" && Vendor != "intel" ? $"  ·  attention : version faite pour {(cur.Flavor == "amd" ? "AMD" : "NVIDIA")}" : "";
-        st.Text = "Prêt  ·  jeu trouvé" + PlaytimeText() + warn;
+        st.Text = "Prêt  ·  jeu trouvé" + PlaytimeText() + warn + FirstWarmupNote();
     }
 
     // Jeu lance : tout ce qui modifie la version ou ses reglages est verrouille jusqu'a sa fermeture
@@ -573,7 +578,8 @@ public partial class MainWin : Window
             Ops.WriteEnvBlock(cur, cfg);
             Ops.ApplyGraphics(cur, cfg, Vendor);
             ApplyPresetExtras();
-            log = new Ops.LogState();
+            log = new Ops.LogState { After = DateTime.Now.AddSeconds(-2) };
+            launchKey = ModeKey; launchedAt = DateTime.Now;
             var run = new LarpRun(cur, Vendor);
             bool useTest = string.Equals(queuedRepairDir, cur.Dir, StringComparison.OrdinalIgnoreCase);
             gameProc = Ops.Launch(cur, cfg.SeriesS, run, useTest ? queuedRepair : default);

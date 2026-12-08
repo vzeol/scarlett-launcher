@@ -26,7 +26,7 @@ namespace ScarlettLauncher;
 public static class SelfUpdate
 {
     // A changer a chaque release (tag GitHub "v" + cette valeur).
-    public const string VersionText = "1.5.4";
+    public const string VersionText = "1.5.5";
     public const string Repo = "vzeol/scarlett-launcher";
 
     public static Version Current => typeof(SelfUpdate).Assembly.GetName().Version;
@@ -121,6 +121,11 @@ public class Config
     public Dictionary<string, double> Playtime { get; set; } = new();
     public bool TestVersions { get; set; } = true;
     public int DefaultsVersion { get; set; }          // 1 : mises a jour auto et versions beta cochees par defaut (une fois)
+    // Preparation des shaders : modes deja prets ("dossier|S" / "dossier|X", null = pas encore initialise)
+    // et derniere preparation complete mesuree (secondes, threads de compilation utilises).
+    public List<string> WarmedModes { get; set; }
+    public double WarmupSec { get; set; }
+    public int WarmupThreads { get; set; }
     public string IgnoredSelf { get; set; } = "";   // "Ignorer cette version" sur la fenetre de lancement
     public string IgnoredLarp { get; set; } = "";
     [ScriptIgnore] public bool IsNew; // aucun launcher.json : premier lancement de cette copie
@@ -424,7 +429,7 @@ public class Install
             var i = new Install { Dir = d };
             var bt = Path.Combine(d, "BUILD.txt");
             if (File.Exists(bt)) i.Build = File.ReadLines(bt).FirstOrDefault() ?? "";
-            var m = Regex.Match(i.Build, @"v\d+\.\d+\.\d+(-[a-z]+(\.\d+)?)?");
+            var m = Regex.Match(i.Build, @"v\d+\.\d+\.\d+(-[a-z]+(\.\d+)?)*", RegexOptions.IgnoreCase); // ex. v1.3.0-amd-rc.1 en entier
             i.Tag = m.Success ? m.Value : "";
             // "Windows AMD" / "Windows NVIDIA" dans BUILD.txt ; ni l'un ni l'autre = build commun (si larp fusionne), sans alerte.
             i.Flavor = Regex.IsMatch(i.Build, "amd", RegexOptions.IgnoreCase) ? "amd"
@@ -447,12 +452,15 @@ public class Release
     public bool Prerelease;
     public DateTime Published;
 
-    // Numero comparable d'un tag : v1.2.3 -> 1.2.3.0 ; v1.2.3-amd.2 -> 1.2.3.2 (null si illisible).
+    // Numero comparable d'un tag : v1.2.3 -> 1.2.3.1000 ; v1.2.3-amd.2 -> 1.2.3.1002 ; v1.2.3-amd-rc.1 -> 1.2.3.1 (null si illisible).
     public static Version Num(string tag)
     {
-        var m = Regex.Match(tag ?? "", @"(\d+)\.(\d+)\.(\d+)(?:-[a-z]+(?:\.(\d+))?)?", RegexOptions.IgnoreCase);
+        // Une pre-version (rc, beta, alpha) passe avant la version finale : v1.3.0-amd-rc.1 < v1.3.0-amd < v1.3.0-amd.2.
+        var m = Regex.Match(tag ?? "", @"(\d+)\.(\d+)\.(\d+)(?:-(?!rc|beta|alpha|pre)[a-z]+(?:\.(\d+))?)?(?:-(rc|beta|alpha|pre)(?:\.?(\d+))?)?", RegexOptions.IgnoreCase);
         if (!m.Success) return null;
-        return new Version(int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value), int.Parse(m.Groups[3].Value), m.Groups[4].Success ? int.Parse(m.Groups[4].Value) : 0);
+        int rev = m.Groups[5].Success ? (m.Groups[6].Success ? int.Parse(m.Groups[6].Value) : 0)
+                                      : 1000 + (m.Groups[4].Success ? int.Parse(m.Groups[4].Value) : 0);
+        return new Version(int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value), int.Parse(m.Groups[3].Value), rev);
     }
 
     // Vraiment plus recente que la version installee ? (une stable plus ancienne qu'une version de test n'est pas "nouvelle")
@@ -1017,19 +1025,6 @@ public static class Ops
 
     public static Process[] Larps() => Process.GetProcessesByName("larp");
 
-    public static async Task CloseGame()
-    {
-        foreach (var p in Larps())
-        {
-            try
-            {
-                p.CloseMainWindow();
-                if (!await Task.Run(() => p.WaitForExit(15000))) p.Kill();
-            }
-            catch { }
-        }
-    }
-
     // ---- Preparation des reglages d'une version jamais lancee.
     // larp n'ecrit la liste de ses reglages (settings.ini, avec noms et valeurs possibles) qu'en demarrant le jeu.
     // On le demarre donc dans un dossier temporaire, on le coupe des que le fichier est complet (~2 s, avant
@@ -1095,13 +1090,22 @@ public static class Ops
 
     // Lit la fin du log en cours pour dire ou en est le jeu.
     // Lecture incrementale : seuls les octets ajoutes depuis la derniere fois sont lus.
-    public class LogState { public string File; public long Pos; public bool Ready; public string Pad; }
+    // Left/Total : shaders encore a preparer d'apres la ligne "(N being made)" ecrite toutes les 5 s ;
+    // L0/T0 : premier releve, pour estimer le temps restant.
+    public class LogState
+    {
+        public string File; public long Pos; public bool Ready; public string Pad;
+        public DateTime After = DateTime.MinValue, T0, ReadyAt;
+        public int Left = -1, Total, L0 = -1;
+    }
 
     public static void ReadLog(Install i, LogState st)
     {
         var p = Path.Combine(i.LogsDir, "play.log.err");
         if (st.File != p) { st.File = p; st.Pos = 0; st.Ready = false; st.Pad = null; }
         if (!File.Exists(p)) return;
+        // Juste apres le clic sur Jouer, c'est encore le journal de la partie d'avant : on l'ignore.
+        if (File.GetLastWriteTime(p) < st.After) return;
         try
         {
             using var fs = new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
@@ -1114,7 +1118,15 @@ public static class Ops
             if (nl < 0) return;
             st.Pos += nl + 1;
             var s = Encoding.UTF8.GetString(buf, 0, nl + 1);
-            if (s.Contains("render phases are built")) st.Ready = true;
+            var made = Regex.Matches(s, @"\((\d+) being made\)");
+            if (made.Count > 0 && !st.Ready)
+                foreach (Match mm in made)
+                {
+                    st.Left = int.Parse(mm.Groups[1].Value);
+                    if (st.Left > st.Total) st.Total = st.Left;
+                    if (st.L0 < 0) { st.L0 = st.Left; st.T0 = DateTime.Now; }
+                }
+            if (s.Contains("render phases are built") && !st.Ready) { st.Ready = true; st.ReadyAt = DateTime.Now; }
             var m = Regex.Matches(s, @"host pads: connected: (.+?) slot=");
             if (m.Count > 0) st.Pad = m[m.Count - 1].Groups[1].Value;
         }
