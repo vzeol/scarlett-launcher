@@ -173,7 +173,6 @@ public partial class MainWin
 {
     PcProfile pcProfile;
     bool askOpen;
-    System.Windows.Controls.Button autoPresetBtn;
     PcProfile Pc => pcProfile ??= PcProfile.Detect(gpu);
 
     string Recommended => PcProfile.Recommend(gpu, cpu, Pc);

@@ -907,9 +907,7 @@ public partial class MainWin : Window
         });
         presetDesc = Muted("", panel, 2);
         presetDesc.TextWrapping = TextWrapping.Wrap;
-        var autoRow = new WrapPanel { Margin = new Thickness(0, 4, 0, 10) };
-        panel.Children.Add(autoRow);
-        autoPresetBtn = SmallBtn("Choisir pour mon PC", () => ChoosePreset(Recommended), autoRow);
+        presetDesc.Margin = new Thickness(0, 0, 0, 10);
         Muted("Console émulée", panel);
         Pills("console", new[] { ("x", "Series X"), ("s", "Series S") }, id => { cfg.SeriesS = id == "s"; Custom(); });
         gameNote = Muted("", panel, 6);
@@ -1229,12 +1227,15 @@ public partial class MainWin : Window
             "ultra" => $"Series X rendue en natif 100 % ({UpscalerName} en anticrénelage seul). Seulement pour les très grosses configurations.",
             "perso" => "Tes propres réglages, modifiés à la main.",
             _ => "Choisis un préréglage selon ton PC, tu pourras affiner ensuite.",
-        } + (cfg.Preset == Recommended
-              ? $"\nRecommandé pour ton PC ({PcProfile.RecommendReason(gpu, cpu, Pc)})."
-              : $"\nPour ton PC ({PcProfile.RecommendReason(gpu, cpu, Pc)}), le launcher conseille {Recommended switch { "bas" => "Bas", "moyen" => "Moyen", _ => "Élevé" }}.")
+        } + $"\n« Conseillé » : le préréglage adapté à ton PC ({PcProfile.RecommendReason(gpu, cpu, Pc)})."
           + (run && presetChangedWhileRunning ? "\nLe jeu est lancé : ce préréglage s'appliquera au prochain lancement." : "")
           + (cur != null && Ops.NotLaunched(cur) && Ops.PresetIds.Contains(cfg.Preset) ? "\nCette version n'a pas encore été lancée : le préréglage s'appliquera après ta première partie." : "");
-        autoPresetBtn.Visibility = cfg.Preset == Recommended ? Visibility.Collapsed : Visibility.Visible;
+        // « (conseillé) » a cote du prereglage adapte au PC (il peut changer si on force AMD / NVIDIA).
+        foreach (var rb in groups["preset"])
+        {
+            string id = (string)rb.Tag, name = id switch { "bas" => "Bas", "moyen" => "Moyen", "eleve" => "Élevé", "ultra" => "Ultra", _ => "Personnalisé" };
+            rb.Content = id == Recommended ? name + "  (conseillé)" : name;
+        }
         SetPills("console", cfg.SeriesS ? "s" : "x");
         SetPills("prompts", cfg.Prompts);
         syncing = true;
