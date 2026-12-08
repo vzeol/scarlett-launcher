@@ -1,4 +1,4 @@
-﻿// Logique du launcher : config, carte graphique, installations larp, mises a jour, reglages.
+// Logique du launcher : config, carte graphique, installations larp, mises a jour, reglages.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -26,7 +26,7 @@ namespace ScarlettLauncher;
 public static class SelfUpdate
 {
     // A changer a chaque release (tag GitHub "v" + cette valeur).
-    public const string VersionText = "1.5.1";
+    public const string VersionText = "1.5.2";
     public const string Repo = "vzeol/scarlett-launcher";
 
     public static Version Current => typeof(SelfUpdate).Assembly.GetName().Version;
@@ -99,6 +99,7 @@ public class Config
     public string Gpu { get; set; } = "auto";          // auto | amd | nvidia
     public string Preset { get; set; } = "";           // bas | moyen | eleve | ultra | perso ("" = lire settings.ini)
     public bool SeriesS { get; set; }
+    public bool PresetExtras { get; set; }             // reglages en plus du prereglage encore a ecrire (streaming, generation d'images)
     public string Upscale { get; set; } = "quality";
     public string Textures { get; set; } = "full";
     public bool PadOnly { get; set; }
@@ -111,12 +112,13 @@ public class Config
     public double WinW { get; set; }
     public double WinH { get; set; }
     public bool WinMax { get; set; }
-    public bool AutoUpdateLauncher { get; set; }
+    public bool AutoUpdateLauncher { get; set; } = true;
     public bool AutoBackup { get; set; } = true;
     public bool AutoCrashRepair { get; set; } = true;
     public bool DiscordStatus { get; set; } = true;
     public Dictionary<string, double> Playtime { get; set; } = new();
-    public bool TestVersions { get; set; }
+    public bool TestVersions { get; set; } = true;
+    public int DefaultsVersion { get; set; }          // 1 : mises a jour auto et versions beta cochees par defaut (une fois)
     public string IgnoredSelf { get; set; } = "";   // "Ignorer cette version" sur la fenetre de lancement
     public string IgnoredLarp { get; set; } = "";
     [ScriptIgnore] public bool IsNew; // aucun launcher.json : premier lancement de cette copie
@@ -129,6 +131,7 @@ public class Config
         Config c = null;
         try { if (File.Exists(FilePath)) c = new JavaScriptSerializer().Deserialize<Config>(File.ReadAllText(FilePath)); } catch { }
         if (c == null) { c = new Config(); c.IsNew = true; }
+        if (c.DefaultsVersion < 1) { c.AutoUpdateLauncher = true; c.TestVersions = true; c.DefaultsVersion = 1; }
         // Premier lancement : on garde le dossier au-dessus s'il contient deja des versions de larp,
         // sinon un sous-dossier larp\ a cote du launcher (evite de remplir le Bureau ou Telechargements).
         if (string.IsNullOrEmpty(c.VersionsRoot)) c.VersionsRoot = Install.Scan(Abs("..")).Any() ? ".." : "larp";
@@ -622,8 +625,8 @@ public static class Ops
     public static readonly string[] PresetIds = { "bas", "moyen", "eleve", "ultra" };
     public static (bool s, string up, string tex) PresetValues(string p) => p switch
     {
-        "bas" => (true, "performance", "2 levels down"),
-        "moyen" => (true, "balanced", "1 level down"),
+        "bas" => (true, "ultra performance", "2 levels down"),   // = le prereglage de performances de larp (F10)
+        "moyen" => (true, "performance", "1 level down"),
         "ultra" => (false, "native", "full"),
         _ => (false, "quality", "full"),
     };

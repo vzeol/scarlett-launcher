@@ -87,12 +87,12 @@ public partial class MainWin
             cur != null, cur != null ? null : "Installer larp", async () => { cameFromSetup = true; Show("Upd"); await CheckUpdates(); });
 
         bool presetOk = new[] { "bas", "moyen", "eleve", "ultra" }.Contains(cfg.Preset);
-        var card = StepCard(p, 4, "Qualité graphique", "Choisis selon ta carte, tu pourras affiner plus tard.", presetOk);
+        var card = StepCard(p, 4, "Qualité graphique", $"Conseillé pour ton PC ({PcProfile.RecommendReason(gpu, cpu, Pc)}). Tu pourras affiner plus tard.", presetOk);
         var w = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
         foreach (var (id, label) in new[] { ("bas", "Bas"), ("moyen", "Moyen"), ("eleve", "Élevé"), ("ultra", "Ultra") })
         {
             var rb = new RadioButton { Content = label + (id == Recommended ? "  (recommandé)" : ""), GroupName = "setup_preset", Style = (Style)root.FindResource("Pill"), IsChecked = cfg.Preset == id };
-            rb.Checked += (s, e) => { var v = Ops.PresetValues(id); cfg.SeriesS = v.s; cfg.Upscale = v.up; cfg.Textures = v.tex; cfg.Preset = id; cfg.Save(); ApplyGraphicsNow(); if (!presetOk) Dispatcher.BeginInvoke(new Action(RefreshSetup)); };
+            rb.Checked += (s, e) => { ChoosePreset(id); if (!presetOk) Dispatcher.BeginInvoke(new Action(RefreshSetup)); };
             w.Children.Add(rb);
         }
         card.Children.Add(w);

@@ -138,10 +138,12 @@ public partial class MainWin
         hardwareSummary.Text = $"Processeur : {cpu.Name} · {cpu.Threads} threads";
         if (cpu.CoresDetected) hardwareSummary.Text += $" · {cpu.Cores} cœurs";
         hardwareSummary.Text += $"\nCarte retenue : {DescribeGpu(gpu)}";
+        if (Pc.RamGb > 0) hardwareSummary.Text += $"\nRAM : {Math.Round(Pc.RamGb)} Go" + (Pc.RamMts > 0 ? $" à {Pc.RamMts} MT/s" : "") + (Pc.Laptop ? " · PC portable" : "");
         if (gpuAdapters.Count > 1 || (gpu.Vendor == "" && gpuAdapters.Count > 0))
             hardwareSummary.Text += "\nCartes détectées : " + string.Join(" · ", gpuAdapters.Select(DescribeGpu));
 
         hardwareSuggestions.Children.Clear();
+        PcAdvice();
         if (cfg.FastCompile && !CpuInfo.FastCompileOk(gpu.Vendor, cpu))
         {
             string reason = gpu.Vendor == "amd" ? "Sur AMD, forcer davantage de threads peut rendre la compilation des shaders instable."

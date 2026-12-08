@@ -389,6 +389,7 @@ public partial class MainWin : Window
                 if (g != null && Ops.CheckGame(g) == null) { cfg.GameExe = g; break; }
             }
         if (cur != null) Ops.ReadGraphicsInto(cur, cfg);
+        if (cfg.Preset == "") AutoPresetIfNew();
         cfg.Save();
         InitWindow();
         FixShortcut();
@@ -564,6 +565,7 @@ public partial class MainWin : Window
             Ops.WriteGameDir(cur, cfg.GameExe);
             Ops.WriteEnvBlock(cur, cfg);
             Ops.ApplyGraphics(cur, cfg, Vendor);
+            ApplyPresetExtras();
             log = new Ops.LogState();
             var run = new LarpRun(cur, Vendor);
             bool useTest = string.Equals(queuedRepairDir, cur.Dir, StringComparison.OrdinalIgnoreCase);
@@ -892,12 +894,15 @@ public partial class MainWin : Window
         Section("PRÉRÉGLAGE");
         Pills("preset", new[] { ("bas", "Bas"), ("moyen", "Moyen"), ("eleve", "Élevé"), ("ultra", "Ultra"), ("perso", "Personnalisé") }, id =>
         {
-            if (id != "perso") { var v = Ops.PresetValues(id); cfg.SeriesS = v.s; cfg.Upscale = v.up; cfg.Textures = v.tex; }
+            if (id != "perso") { ChoosePreset(id); return; }
             cfg.Preset = id; cfg.Save();
             ApplyGraphicsNow();
         });
         presetDesc = Muted("", panel, 2);
-        presetDesc.Margin = new Thickness(0, 0, 0, 10);
+        presetDesc.TextWrapping = TextWrapping.Wrap;
+        var autoRow = new WrapPanel { Margin = new Thickness(0, 4, 0, 10) };
+        panel.Children.Add(autoRow);
+        autoPresetBtn = SmallBtn("Choisir pour mon PC", () => ChoosePreset(Recommended), autoRow);
         Muted("Console émulée", panel);
         Pills("console", new[] { ("x", "Series X"), ("s", "Series S") }, id => { cfg.SeriesS = id == "s"; Custom(); });
         gameNote = Muted("", panel, 6);
@@ -966,6 +971,7 @@ public partial class MainWin : Window
     {
         // Pas de fichier de reglages tant que la version n'a pas ete lancee : applique apres le premier lancement.
         if (cur != null && !Running && File.Exists(cur.SettingsIni)) { try { Ops.ApplyGraphics(cur, cfg, Vendor); } catch (Exception ex) { Error(ex.Message); } }
+        ApplyPresetExtras();
         RefreshSettings(); RefreshHome(); RebuildGame();
     }
 
@@ -1075,15 +1081,33 @@ public partial class MainWin : Window
 
         if (Vendor != "nvidia") opts.RemoveAll(o => o.Key == "reflex" || o.Key == "nvapi_cvv");
 
+        // Page simple : l'essentiel d'abord, le reste replie sous « Réglages avancés ».
+        Target = f10Panel;
+        var basic = opts.Where(o => Essentials.Contains(o.Key)).OrderBy(o => Array.IndexOf(Essentials, o.Key)).ToList();
+        if (basic.Count > 0)
+        {
+            Section("ESSENTIEL");
+            foreach (var o in basic) GameRow(o);
+        }
+        var rest = opts.Where(o => !Essentials.Contains(o.Key)).ToList();
+        if (rest.Count == 0) return;
+        var toggle = new WrapPanel { Margin = new Thickness(0, 12, 0, 4) };
+        f10Panel.Children.Add(toggle);
+        SmallBtn(showAdvancedGame ? "▴  Masquer les réglages avancés" : $"▾  Réglages avancés ({rest.Count})", () => { showAdvancedGame = !showAdvancedGame; RebuildGame(); }, toggle);
+        if (!showAdvancedGame) return;
+        Muted("Pas besoin d'y toucher : le préréglage s'occupe de l'essentiel.", f10Panel, 2);
         Target = f10Panel;
         foreach (var grp in new[] { "IMAGE", "FLUIDITÉ", "RENDU", "AFFICHAGE", "CONTRÔLES", "AUTRES" })
         {
-            var inGroup = opts.Where(o => (Fr.TryGetValue(o.Key, out var f) ? f.group : "AUTRES") == grp).ToList();
+            var inGroup = rest.Where(o => (Fr.TryGetValue(o.Key, out var f) ? f.group : "AUTRES") == grp).ToList();
             if (inGroup.Count == 0) continue;
             Section(grp);
             foreach (var o in inGroup) GameRow(o);
         }
     }
+
+    static readonly string[] Essentials = { "resolution", "display_mode", "frame_rate", "upscaler", "upscaler_mode", "texture_detail", "frame_generation" };
+    bool showAdvancedGame;
 
     void GameRow(Ops.GameOption o)
     {
@@ -1152,7 +1176,6 @@ public partial class MainWin : Window
         catch (Exception ex) { Error(ex.Message); }
     }
 
-    string Recommended => gpu.VramGb >= 12 || gpu.VramGb == 0 ? "eleve" : gpu.VramGb >= 8 ? "moyen" : "bas";
 
     string PresetLabel(string p) => p switch { "bas" => "Qualité basse", "moyen" => "Qualité moyenne", "eleve" => "Qualité élevée", "ultra" => "Qualité ultra", _ => "Qualité personnalisée" };
 
@@ -1190,14 +1213,17 @@ public partial class MainWin : Window
         SetPills("preset", cfg.Preset);
         presetDesc.Text = cfg.Preset switch
         {
-            "bas" => $"Console Series S, rendu à 50 % puis {UpscalerName}, textures allégées. Pour les petites cartes (6-8 Go).",
-            "moyen" => $"Console Series S, rendu à 58 % puis {UpscalerName}, textures un cran plus bas.",
-            "eleve" => $"Comme sur Xbox Series X : rendu à 67 % puis {UpscalerName}, textures pleines.",
-            "ultra" => $"Series X rendue en natif 100 % ({UpscalerName} en anticrénelage seul). Très gourmand.",
+            "bas" => $"Series S, rendu à 33 % puis {UpscalerName}, textures deux crans plus bas, streaming limité et sans génération d'images. Le préréglage de performances de larp. Environ 22 à 30 i/s sur une carte de 8 Go.",
+            "moyen" => $"Series S, rendu à 50 % puis {UpscalerName}, textures un cran plus bas, streaming limité et sans génération d'images. Environ 25 i/s sur une carte de 12 Go.",
+            "eleve" => $"Comme sur Xbox Series X : rendu à 67 % puis {UpscalerName}, textures pleines. Environ 30 i/s sur une carte de 16 Go avec un bon processeur.",
+            "ultra" => $"Series X rendue en natif 100 % ({UpscalerName} en anticrénelage seul). Seulement pour les très grosses configurations.",
             "perso" => "Tes propres réglages, modifiés à la main.",
-            _ => "Choisis un préréglage selon ta carte, tu pourras affiner ensuite.",
-        } + (cfg.Preset == Recommended ? "  Recommandé pour ta carte." : "")
+            _ => "Choisis un préréglage selon ton PC, tu pourras affiner ensuite.",
+        } + (cfg.Preset == Recommended ? "  Conseillé pour ton PC." : "")
+          + $"\nPour ton PC ({PcProfile.RecommendReason(gpu, cpu, Pc)}), le launcher conseille {Recommended switch { "bas" => "Bas", "moyen" => "Moyen", _ => "Élevé" }}."
+          + (run && Ops.PresetIds.Contains(cfg.Preset) ? "\nLe jeu est lancé : le préréglage s'appliquera au prochain lancement." : "")
           + (cur != null && Ops.NotLaunched(cur) && Ops.PresetIds.Contains(cfg.Preset) ? "\nCette version n'a pas encore été lancée : le préréglage s'appliquera après ta première partie." : "");
+        autoPresetBtn.Visibility = cfg.Preset == Recommended ? Visibility.Collapsed : Visibility.Visible;
         SetPills("console", cfg.SeriesS ? "s" : "x");
         SetPills("prompts", cfg.Prompts);
         syncing = true;
