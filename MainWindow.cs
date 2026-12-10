@@ -578,6 +578,7 @@ public partial class MainWin : Window
             Ops.WriteEnvBlock(cur, cfg);
             Ops.ApplyGraphics(cur, cfg, Vendor);
             ApplyPresetExtras();
+            ArchiveLastSession(cur);
             log = new Ops.LogState { After = DateTime.Now.AddSeconds(-2) };
             launchKey = ModeKey; launchedAt = DateTime.Now;
             var run = new LarpRun(cur, Vendor);

@@ -227,10 +227,50 @@ public partial class MainWin
                 .Where(f => File.GetLastWriteTime(f) >= before).OrderByDescending(File.GetLastWriteTime).FirstOrDefault();
         if (zip != null && File.Exists(zip))
         {
-            st.Text = "Rapport créé : " + zip + ". Relis le contenu du ZIP avant de le partager.";
+            int added = 0;
+            try { added = await Task.Run(() => AddSessionsToZip(install, zip)); } catch { }
+            st.Text = "Rapport créé : " + zip + (added > 0 ? $" (avec les journaux des {added} parties d'avant)" : "") + ". Relis le contenu du ZIP avant de le partager.";
             Process.Start("explorer.exe", $"/select,\"{zip}\"");
         }
         else st.Text = "Rapport non trouvé. Sortie de larp : " + outText.Trim();
+    }
+
+    // ---------------- Journaux des parties precedentes
+    // larp ecrase logs\play.log et play.log.err a chaque lancement. Juste avant de lancer, on met de cote ceux de la
+    // partie d'avant dans logs\parties\<date>, en gardant les 3 dernieres : un rapport reste possible apres avoir relance.
+    const int KeptSessions = 3;
+    static string SessionsDir(Install i) => Path.Combine(i.LogsDir, "parties");
+
+    static void ArchiveLastSession(Install i)
+    {
+        try
+        {
+            var files = new[] { "play.log", "play.log.err" }.Select(f => Path.Combine(i.LogsDir, f))
+                .Where(f => File.Exists(f) && new FileInfo(f).Length > 0).ToList();
+            if (files.Count == 0) return;
+            var when = files.Max(File.GetLastWriteTime);
+            var dir = Path.Combine(SessionsDir(i), when.ToString("yyyy-MM-dd HH'h'mm'm'ss"));
+            if (Directory.Exists(dir)) return; // deja mise de cote (relance sans avoir joue)
+            Directory.CreateDirectory(dir);
+            foreach (var f in files) File.Copy(f, Path.Combine(dir, Path.GetFileName(f)), true);
+            foreach (var old in Directory.GetDirectories(SessionsDir(i)).OrderByDescending(d => d, StringComparer.Ordinal).Skip(KeptSessions))
+                try { Directory.Delete(old, true); } catch { }
+        }
+        catch { }
+    }
+
+    // Ajoute les parties mises de cote au ZIP cree par larp (dossier "parties-precedentes" dans le ZIP).
+    static int AddSessionsToZip(Install i, string zip)
+    {
+        var root = SessionsDir(i);
+        if (!Directory.Exists(root)) return 0;
+        var dirs = Directory.GetDirectories(root).OrderByDescending(d => d, StringComparer.Ordinal).Take(KeptSessions).ToList();
+        if (dirs.Count == 0) return 0;
+        using var z = ZipFile.Open(zip, ZipArchiveMode.Update);
+        foreach (var d in dirs)
+            foreach (var f in Directory.GetFiles(d))
+                z.CreateEntryFromFile(f, $"parties-precedentes/{Path.GetFileName(d)}/{Path.GetFileName(f)}", CompressionLevel.Optimal);
+        return dirs.Count;
     }
 
     // ---------------- Fermeture propre, temps de jeu
