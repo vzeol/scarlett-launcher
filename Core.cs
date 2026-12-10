@@ -26,7 +26,7 @@ namespace ScarlettLauncher;
 public static class SelfUpdate
 {
     // A changer a chaque release (tag GitHub "v" + cette valeur).
-    public const string VersionText = "1.5.5";
+    public const string VersionText = "1.5.6";
     public const string Repo = "vzeol/scarlett-launcher";
 
     public static Version Current => typeof(SelfUpdate).Assembly.GetName().Version;
@@ -410,10 +410,11 @@ public class Install
     public string Folder => Path.GetFileName(Dir);
     public string Build = "";
     public string Tag = "";
-    public string Flavor = "";   // amd | nvidia
+    public string Flavor = "";   // amd | nvidia | intel (Intel Arc) | both
     public DateTime LastPlayed;
 
-    public string Label => Tag == "" || Folder.IndexOf(Tag, StringComparison.OrdinalIgnoreCase) >= 0 ? Folder : $"{Folder}  ·  {Tag}{(Flavor == "amd" ? "" : Flavor == "nvidia" ? " (NVIDIA)" : "")}";
+    public string FlavorLabel => Flavor switch { "amd" => "AMD", "intel" => "Intel Arc", _ => "NVIDIA" };
+    public string Label => Tag == "" || Folder.IndexOf(Tag, StringComparison.OrdinalIgnoreCase) >= 0 ? Folder : $"{Folder}  ·  {Tag}{(Flavor == "amd" ? "" : Flavor == "nvidia" ? " (NVIDIA)" : Flavor == "intel" ? " (Intel Arc)" : "")}";
     public string DataDir => Path.Combine(Dir, "data", "7952987A");
     public string SettingsIni => Path.Combine(DataDir, "settings.ini");
     public string LaunchPs1 => Path.Combine(Dir, "bin", "launch.ps1");
@@ -429,10 +430,11 @@ public class Install
             var i = new Install { Dir = d };
             var bt = Path.Combine(d, "BUILD.txt");
             if (File.Exists(bt)) i.Build = File.ReadLines(bt).FirstOrDefault() ?? "";
-            var m = Regex.Match(i.Build, @"v\d+\.\d+\.\d+(-[a-z]+(\.\d+)?)*", RegexOptions.IgnoreCase); // ex. v1.3.0-amd-rc.1 en entier
+            var m = Regex.Match(i.Build, @"v\d+\.\d+\.\d+(-[a-z]+\d*(\.\d+)?)*", RegexOptions.IgnoreCase); // ex. v1.3.0-amd-rc.1, v1.3.1-rc.3-test1 en entier
             i.Tag = m.Success ? m.Value : "";
-            // "Windows AMD" / "Windows NVIDIA" dans BUILD.txt ; ni l'un ni l'autre = build commun (si larp fusionne), sans alerte.
+            // "Windows AMD" / "Windows NVIDIA" / "Windows Intel Arc" dans BUILD.txt ; aucun = build commun (si larp fusionne), sans alerte.
             i.Flavor = Regex.IsMatch(i.Build, "amd", RegexOptions.IgnoreCase) ? "amd"
+                     : Regex.IsMatch(i.Build, @"Intel Arc|-arc\b", RegexOptions.IgnoreCase) ? "intel"
                      : Regex.IsMatch(i.Build, "nvidia", RegexOptions.IgnoreCase) || i.Build == "" ? "nvidia" : "both";
             foreach (var f in new[] { "play.log", "play.log.err" })
             {
@@ -478,7 +480,8 @@ public class Release
         (await All(vendor)).FirstOrDefault(r => includeTest || r.Stable);
 
     // Toutes les versions Windows publiees pour cette carte, de la plus recente a la plus ancienne.
-    // Le build est reconnu au nom du fichier : "windows-amd" pour AMD, "windows" sans "amd" pour NVIDIA.
+    // Le build est reconnu au nom du fichier : "windows-amd" pour AMD, "windows-arc" pour Intel Arc,
+    // "windows" sans "amd" ni "arc" pour NVIDIA. Une carte Intel prend le build Arc, sinon celui de NVIDIA (comme avant).
     public static async Task<List<Release>> All(string vendor)
     {
         using var http = Http();
@@ -497,12 +500,15 @@ public class Release
                 var n = (a["name"] as string ?? "").ToLowerInvariant();
                 return n.EndsWith("full.zip") && n.Contains("windows") && ok(n);
             });
-            var zip = vendor == "amd" ? Find(n => n.Contains("windows-amd")) : Find(n => !n.Contains("amd"));
+            bool Nvidia(string n) => !n.Contains("amd") && !n.Contains("windows-arc");
+            var zip = vendor == "amd" ? Find(n => n.Contains("windows-amd"))
+                    : vendor == "intel" ? Find(n => n.Contains("windows-arc")) ?? Find(Nvidia)
+                    : Find(Nvidia);
             bool common = false;
             // Si larp fusionne un jour ses builds, le zip "windows" servira aussi aux cartes AMD.
             // Tant que les notes disent "Windows NVIDIA" (c'est le cas de toutes jusqu'a la v1.2.6), on ne le propose pas.
             if (zip == null && vendor == "amd" && body.IndexOf("Windows NVIDIA", StringComparison.OrdinalIgnoreCase) < 0)
-            { zip = Find(n => !n.Contains("amd")); common = zip != null; }
+            { zip = Find(Nvidia); common = zip != null; }
             if (zip == null) continue;
             var rel = new Release
             {
@@ -520,6 +526,16 @@ public class Release
         }
         // Un zip commun n'est garde que s'il est plus recent que tous les builds AMD : les anciens zips
         // "windows" (d'avant les builds AMD) ne sont pas proposes par erreur.
+        // Carte Intel : une fois que larp publie des builds Arc, les builds NVIDIA de la meme epoque ne sont plus proposes.
+        if (vendor == "intel")
+        {
+            var arc = result.Where(x => x.ZipName.ToLowerInvariant().Contains("windows-arc")).ToList();
+            if (arc.Count > 0)
+            {
+                var firstArc = arc.Min(x => x.Published);
+                result = result.Where(x => arc.Contains(x) || x.Published < firstArc).ToList();
+            }
+        }
         var newestAmd = result.Select(x => Num(x.Tag)).Where(x => x != null).DefaultIfEmpty(null).Max();
         var keep = unified.Where(u => newestAmd == null || (Num(u.Tag) is Version v && v > newestAmd)).ToList();
         if (keep.Count == 0) return result; // cas actuel : ordre de GitHub inchange

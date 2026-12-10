@@ -80,7 +80,7 @@ public partial class MainWin
             gameErr == null, gameErr == null ? "Changer" : "Choisir le .exe du jeu", () => { PickGame(); RefreshSetup(); });
 
         bool gpuOk = Vendor == "amd" || Vendor == "nvidia";
-        Step(p, 2, "Ta carte graphique", gpuOk ? $"{gpu.Name} : les versions {(Vendor == "amd" ? "AMD" : "NVIDIA")} de larp seront utilisées."
+        Step(p, 2, "Ta carte graphique", gpuOk ? $"{gpu.Name} : les versions {(Vendor == "amd" ? "AMD" : Vendor == "intel" ? "Intel Arc" : "NVIDIA")} de larp seront utilisées."
             : $"{gpu.Name} : carte non prise en charge officiellement. Tu peux forcer AMD ou NVIDIA dans les réglages.", gpuOk, null, null);
 
         Step(p, 3, "larp, le moteur qui fait tourner le jeu", cur != null ? $"Installé : {cur.Label}" : "Pas encore installé. Le launcher télécharge la bonne version pour ta carte.",
@@ -1028,7 +1028,7 @@ public partial class MainWin
         // larp : seulement si une version est deja installee (sinon l'assistant s'en occupe).
         if (latest != null && cur != null && InstalledLatest == null && latest.NewerThan(cur.Tag) && cfg.IgnoredLarp != latest.Tag && F<FrameworkElement>("Setup").Visibility != Visibility.Visible)
         {
-            var r = Ask("Nouvelle version de larp", $"larp {latest.Tag} ({(latest.Stable ? "version stable" : "version bêta")}) est disponible pour ta carte {(Vendor == "amd" ? "AMD" : "NVIDIA")}.\nTu utilises : {cur.Label}.\n\nElle s'installe à côté : ta version actuelle, tes réglages et tes saves sont gardés, tu peux revenir en arrière.",
+            var r = Ask("Nouvelle version de larp", $"larp {latest.Tag} ({(latest.Stable ? "version stable" : "version bêta")}) est disponible pour ta carte {(Vendor == "amd" ? "AMD" : Vendor == "intel" ? "Intel Arc" : "NVIDIA")}.\nTu utilises : {cur.Label}.\n\nElle s'installe à côté : ta version actuelle, tes réglages et tes saves sont gardés, tu peux revenir en arrière.",
                 "Voir la nouvelle version", "Plus tard", "Ignorer cette version");
             if (r == 0) { cameFromSetup = false; shown = latest; FillUpdatePage(); Show("Upd"); }
             if (r == 2) { cfg.IgnoredLarp = latest.Tag; cfg.Save(); RefreshUpdPill(); }

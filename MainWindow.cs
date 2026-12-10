@@ -521,7 +521,7 @@ public partial class MainWin : Window
             F<Button>("CrashBtn").Visibility = Visibility.Visible;
             return;
         }
-        var warn = Vendor != "" && cur.Flavor != Vendor && cur.Flavor != "both" && Vendor != "intel" ? $"  ·  attention : version faite pour {(cur.Flavor == "amd" ? "AMD" : "NVIDIA")}" : "";
+        var warn = Vendor != "" && cur.Flavor != Vendor && cur.Flavor != "both" && Vendor != "intel" ? $"  ·  attention : version faite pour {cur.FlavorLabel}" : "";
         st.Text = "Prêt  ·  jeu trouvé" + PlaytimeText() + warn + FirstWarmupNote();
     }
 
@@ -567,7 +567,7 @@ public partial class MainWin : Window
         if (Ops.CheckGame(cfg.GameExe) != null) { PickGame(); return; }
         if (Vendor != "" && Vendor != "intel" && cur.Flavor != Vendor && cur.Flavor != "both")
         {
-            var ok = MessageBox.Show($"Cette version est faite pour les cartes {(cur.Flavor == "amd" ? "AMD" : "NVIDIA")}, mais ta carte est {gpu.Name}.\n\nLancer quand même ?",
+            var ok = MessageBox.Show($"Cette version est faite pour les cartes {cur.FlavorLabel}, mais ta carte est {gpu.Name}.\n\nLancer quand même ?",
                 "Scarlett Launcher", MessageBoxButton.YesNo, MessageBoxImage.Warning);
             if (ok != MessageBoxResult.Yes) return;
         }
@@ -702,7 +702,7 @@ public partial class MainWin : Window
         var inst = InstalledOf(shown);
         bool advised = shown == latest && (cur == null || latest.NewerThan(cur.Tag) || latest.Tag == cur.Tag);
         F<TextBlock>("UpdTitle").Text = $"larp {shown.Tag}  ·  {(shown.Stable ? "version stable" : "version bêta")}" + (advised ? "  ·  conseillée" : "");
-        F<TextBlock>("UpdSub").Text = $"Publiée le {shown.Published:dd/MM/yyyy}  ·  officielle (github.com/larpcity/larp)  ·  pour carte {(Vendor == "amd" ? "AMD" : "NVIDIA")}";
+        F<TextBlock>("UpdSub").Text = $"Publiée le {shown.Published:dd/MM/yyyy}  ·  officielle (github.com/larpcity/larp)  ·  pour carte {(shown.ZipName.Contains("windows-amd") ? "AMD" : shown.ZipName.Contains("windows-arc") ? "Intel Arc" : "NVIDIA")}";
         F<TextBlock>("UpdSummary").Text = Summary(shown, inst);
         F<TextBlock>("UpdNotes").Text = shown.ShortNotes();
         SetDetails(false);
