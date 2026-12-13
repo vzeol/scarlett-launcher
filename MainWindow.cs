@@ -38,7 +38,7 @@ public static class Program
             w.ContentRendered += async (s, e) =>
             {
                 await Task.Delay(2500);
-                foreach (var page in new[] { "Home", "Upd", "Journal", "Troubleshoot", "Setup", "Set" })
+                foreach (var page in new[] { "Choice", "Home", "Upd", "Journal", "Troubleshoot", "Setup", "Set" })
                 {
                     w.ShowPage(page);
                     await Task.Delay(300);
@@ -163,6 +163,7 @@ public partial class MainWin : Window
         </TextBlock>
         <TextBlock x:Name='SubLine' Foreground='#9A93A8' FontSize='13' HorizontalAlignment='Center' TextAlignment='Center' Margin='0,0,0,18'/>
         <StackPanel Orientation='Horizontal' HorizontalAlignment='Center' Margin='0,0,0,26'>
+          <Button x:Name='EngBtn' Style='{StaticResource Btn}' Background='#221D2C' Padding='12,5' Margin='0,0,8,0' ToolTip='Choisir le moteur : larp (AMD) ou VODKA (NVIDIA)'><TextBlock x:Name='EngPill' Foreground='#C9C2D6' FontSize='12'/></Button>
           <Button x:Name='VerBtn' Style='{StaticResource Btn}' Background='#221D2C' Padding='12,5' Margin='0,0,8,0' ToolTip='Changer de version de larp'><TextBlock x:Name='VerPill' Foreground='#C9C2D6' FontSize='12'/></Button>
           <Button x:Name='UpdPill' Style='{StaticResource Btn}' Padding='12,5' FontSize='12' Background='#2A2436'/>
         </StackPanel>
@@ -181,6 +182,17 @@ public partial class MainWin : Window
         <Button x:Name='SelfBtn' Style='{StaticResource Link}' HorizontalAlignment='Center' FontSize='12'/>
         <Button x:Name='SetBtn' Style='{StaticResource Link}' HorizontalAlignment='Right' Content='Réglages ⚙'/>
       </Grid>
+    </Grid>
+
+    <!-- Choix du moteur (au demarrage) -->
+    <Grid x:Name='Choice' Grid.Row='1' Margin='28,10,28,20' Visibility='Collapsed'>
+      <StackPanel VerticalAlignment='Center'>
+        <TextBlock Text='SCARLETT' FontSize='64' FontWeight='Black' HorizontalAlignment='Center' TextWrapping='NoWrap' TextOptions.TextFormattingMode='Ideal' Margin='0,0,0,14'>
+          <TextBlock.Foreground><LinearGradientBrush StartPoint='0,0' EndPoint='1,1'>
+            <GradientStop Color='#FF4F8B' Offset='0'/><GradientStop Color='#FF9E3D' Offset='1'/></LinearGradientBrush></TextBlock.Foreground>
+        </TextBlock>
+        <StackPanel x:Name='ChoicePanel'/>
+      </StackPanel>
     </Grid>
 
     <!-- Mise a jour -->
@@ -302,6 +314,13 @@ public partial class MainWin : Window
         home.Content = selfBusy ? "Mise à jour du launcher…" : upd ? $"↑ Launcher {selfInfo.Tag} disponible" : $"Launcher v{V(SelfUpdate.Current)}";
         home.Foreground = upd || selfBusy ? orange : new SolidColorBrush(Color.FromRgb(0x6E, 0x67, 0x7C));
         home.IsHitTestVisible = upd && !selfBusy;
+        // Meme proposition sur l'ecran de choix (le bouton du bas n'est que sur l'accueil).
+        if (choiceSelf != null)
+        {
+            choiceSelf.Content = home.Content;
+            choiceSelf.Visibility = upd || selfBusy ? Visibility.Visible : Visibility.Collapsed;
+            choiceSelf.IsHitTestVisible = upd && !selfBusy;
+        }
         if (selfLine == null) return;
         selfLine.Text = $"Version {V(SelfUpdate.Current)}  ·  " + (selfError != null ? selfError : upd ? $"{selfInfo.Tag} disponible" : selfInfo == null ? "vérification…" : "à jour");
         selfLine.Foreground = upd ? orange : new SolidColorBrush(Color.FromRgb(0xED, 0xE8, 0xF5));
@@ -312,7 +331,10 @@ public partial class MainWin : Window
     async Task OnSelfUpdate(bool confirmed = false)
     {
         if (selfBusy) return;
+        // Pas pendant l'installation de VODKA : la mise a jour ferme le launcher et la couperait.
+        if (vodkaInstalling) { if (choiceNote != null) choiceNote.Text = "Attends la fin de l'installation de VODKA pour mettre à jour le launcher."; return; }
         if (!SelfUpdate.IsNewer(selfInfo)) { selfLine.Text = "Vérification…"; await CheckSelf(); if (!SelfUpdate.IsNewer(selfInfo)) return; }
+        if (vodkaInstalling) return; // l'installation de VODKA a pu commencer pendant la verification
         if (!confirmed && Ask("Mettre à jour le launcher ?", $"Version {selfInfo.Tag}.\n\n{SelfNotes()}\n\nIl se fermera et se rouvrira tout seul. Le jeu, s'il tourne, n'est pas touché.",
                 "Mettre à jour", "Annuler") != 0) return;
         selfBusy = true; RefreshSelf();
@@ -373,6 +395,7 @@ public partial class MainWin : Window
         F<Button>("UpdInstall").Click += async (s, e) => await OnInstall();
         F<Button>("UpdDetailsBtn").Click += (s, e) => SetDetails(!detailsOpen);
         F<Button>("VerBtn").Click += (s, e) => ShowVersionMenu();
+        F<Button>("EngBtn").Click += (s, e) => { if (!Running) ShowChoice(); };
 
         cfg = Config.Load();
         gpuAdapters = GpuInfo.DetectAll();
@@ -407,7 +430,26 @@ public partial class MainWin : Window
         timer.Tick += (s, e) => Tick();
         timer.Start();
         F<Button>("SelfBtn").Click += async (s, e) => await OnSelfUpdate();
-        Loaded += async (s, e) => { if (NeedsSetup) { Show("Setup"); RefreshSetup(); } await CheckSelf(); await MaybeAutoUpdate(); await CheckUpdates(); await StartupNotices(); };
+        Loaded += async (s, e) => {
+            if (Program.Capturing) { if (NeedsSetup) { Show("Setup"); RefreshSetup(); } }
+            // Maj enfoncee au demarrage : l'ecran de choix revient, meme si un choix est retenu.
+            else if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0) ShowChoice();
+            // Choix VODKA retenu : Scarlett se ferme en l'ouvrant, donc il cherche d'abord sa propre mise a jour
+            // (sinon il ne se mettrait plus jamais a jour). Une mise a jour le redemarre, et VODKA s'ouvre ensuite.
+            // (VODKA desinstalle entre-temps : on montre l'ecran de choix plutot que de le retelecharger sans clic.)
+            // VODKA n'a pas besoin d'une version de larp : ce cas passe avant l'installation de larp.
+            else if (cfg.Engine == "vodka" && Vodka.Installed) { ShowChoice(); await CheckSelf(); await MaybeAutoUpdate(); if (selfBusy) return;
+                // Mise a jour du launcher dispo mais pas automatique : on reste sur l'ecran de choix pour qu'elle se voie.
+                // (Une version que la personne a choisi d'ignorer ne bloque pas.)
+                if (SelfUpdate.IsNewer(selfInfo) && cfg.IgnoredSelf != selfInfo.Tag) { await CheckUpdates(); return; }
+                // Pendant la verification, la personne a pu choisir elle-meme (larp, ou VODKA) : on ne fait rien de plus.
+                if (userChose || vodkaOpened || vodkaInstalling) { await CheckUpdates(); return; }
+                OpenVodka(true, byUser: false); return; }
+            // Choix larp retenu : accueil, ou installation de larp s'il manque quelque chose.
+            else if (cfg.Engine == "larp") { if (NeedsSetup) { Show("Setup"); RefreshSetup(); } }
+            // Sinon l'ecran de choix d'abord, meme sans larp installe (un joueur NVIDIA peut n'avoir besoin que de VODKA).
+            else ShowChoice();
+            await CheckSelf(); await MaybeAutoUpdate(); await CheckUpdates(); await StartupNotices(); };
     }
 
     void LoadInstalls()
@@ -447,6 +489,7 @@ public partial class MainWin : Window
     public void ShowPage(string page)
     {
         if (page == "Troubleshoot") { OpenTroubleshooting(); return; }
+        if (page == "Choice") BuildChoice();
         if (page == "Upd") FillUpdatePage();
         if (page == "Journal") RefreshJournal(true);
         if (page == "Setup") RefreshSetup();
@@ -475,7 +518,7 @@ public partial class MainWin : Window
 
     void Show(string page)
     {
-        foreach (var p in new[] { "Home", "Upd", "Set", "Journal", "Setup" }) F<FrameworkElement>(p).Visibility = p == page ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var p in new[] { "Home", "Choice", "Upd", "Set", "Journal", "Setup" }) F<FrameworkElement>(p).Visibility = p == page ? Visibility.Visible : Visibility.Collapsed;
     }
 
     // ---------------- Accueil
@@ -486,6 +529,7 @@ public partial class MainWin : Window
         var console = cfg.SeriesS ? "Xbox Series S" : "Xbox Series X";
         F<TextBlock>("SubLine").Text = $"{gpu.Name}  ·  {console}  ·  {PresetLabel(cfg.Preset)}";
         BuildSpecCard();
+        F<TextBlock>("EngPill").Text = "←  Changer de moteur";
         F<TextBlock>("VerPill").Text = cur == null ? "Aucune version installée" : cur.Label + CurKind() + "   ▾";
         RefreshUpdPill();
         RefreshPlay();
@@ -530,7 +574,7 @@ public partial class MainWin : Window
     TextBlock freezeNote;
     void Freeze(bool r)
     {
-        foreach (var p in new FrameworkElement[] { gamePanel, keysPanel, launcherPanel, F<Button>("VerBtn"), F<StackPanel>("UpdHead") })
+        foreach (var p in new FrameworkElement[] { gamePanel, keysPanel, launcherPanel, F<Button>("VerBtn"), F<Button>("EngBtn"), F<StackPanel>("UpdHead") })
             if (p != null) { p.IsEnabled = !r; p.Opacity = r ? 0.5 : 1; }
         if (r || !busy) F<Button>("UpdInstall").IsEnabled = !r;
         if (freezeNote != null) freezeNote.Visibility = r ? Visibility.Visible : Visibility.Collapsed;
@@ -552,6 +596,7 @@ public partial class MainWin : Window
     async Task OnPlay()
     {
         if (nvProfileBusy) return;
+        if (!Running && Process.GetProcessesByName("vodka").Length > 0) { Error("Le jeu tourne déjà avec VODKA : ferme-le avant de lancer larp."); return; }
         if (!Running)
         {
             crashAsked = false;
@@ -574,6 +619,9 @@ public partial class MainWin : Window
         try
         {
             AutoBackup();
+            // Retour de VODKA : sa sauvegarde revient si elle est plus recente. Si la copie echoue, l'ancienne
+            // est restee en place (echange par renommage) : on demande avant de lancer quand meme.
+            if (!CarrySavesFromVodka()) return;
             Ops.WriteGameDir(cur, cfg.GameExe);
             Ops.WriteEnvBlock(cur, cfg);
             Ops.ApplyGraphics(cur, cfg, Vendor);
@@ -584,6 +632,7 @@ public partial class MainWin : Window
             var run = new LarpRun(cur, Vendor);
             bool useTest = string.Equals(queuedRepairDir, cur.Dir, StringComparison.OrdinalIgnoreCase);
             gameProc = Ops.Launch(cur, cfg.SeriesS, run, useTest ? queuedRepair : default);
+            cfg.LastEngine = "larp"; cfg.Save();
             lastRun = run;
             lastCrash = null;
             F<Button>("CrashBtn").Visibility = Visibility.Collapsed;
@@ -592,6 +641,166 @@ public partial class MainWin : Window
             F<Button>("PlayBtn").Content = "■  Fermer le jeu";
         }
         catch (Exception ex) { Error(ex.Message); }
+    }
+
+    // ---------------- Choix du moteur au demarrage : larp (cartes AMD, ce launcher) ou VODKA (cartes NVIDIA, son propre launcher)
+    bool VendorWantsVodka => Vendor == "nvidia";
+
+    // Ramene la sauvegarde de VODKA si on vient de jouer avec lui (et seulement dans ce cas : une partie larp
+    // restauree a la main, ou un vieux dossier VODKA, ne doit pas etre ecrasee) et si elle est plus recente.
+    // Renvoie false si l'utilisateur prefere ne pas lancer apres un echec de copie.
+    bool CarrySavesFromVodka()
+    {
+        if (!cfg.SaveFollows || cfg.LastEngine != "vodka") return true;
+        try
+        {
+            var msg = Vodka.CarrySaves(Vodka.TitleData, cur.DataDir, SavesBackupRoot);
+            if (msg != null) F<TextBlock>("Status").Text = msg;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            return MessageBox.Show("Ta sauvegarde VODKA n'a pas pu être ramenée : " + ex.Message
+                + "\n\nTa partie larp n'a pas été touchée. Lancer quand même avec elle ?", "Scarlett Launcher",
+                MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes;
+        }
+    }
+
+    void ShowChoice()
+    {
+        BuildChoice();
+        Show("Choice");
+    }
+
+    void ChooseLarp(bool remember)
+    {
+        if (vodkaInstalling) return;
+        userChose = true;
+        cfg.Engine = remember ? "larp" : "ask"; cfg.Save();
+        if (NeedsSetup) { Show("Setup"); RefreshSetup(); return; }
+        Show("Home"); RefreshHome();
+    }
+
+    // Copies de secours des sauvegardes remplacees, a cote du launcher : elles restent meme si une version de larp
+    // ou VODKA est desinstallee.
+    static string SavesBackupRoot => Path.Combine(Config.Dir, "sauvegardes-avant-copie");
+
+    bool vodkaInstalling, vodkaOpened, userChose;
+    async void OpenVodka(bool remember, bool byUser = true)
+    {
+        if (vodkaInstalling || vodkaOpened) return;
+        if (byUser) userChose = true;
+        // Le launcher est en train de se mettre a jour (il va se fermer et se rouvrir) : on attend.
+        if (selfBusy) { choiceNote.Text = "Le launcher se met à jour, il va se rouvrir : réessaie dans un instant."; return; }
+        // Scarlett rouvert pendant une partie larp : pas de deuxieme jeu en meme temps.
+        if (Ops.Larps().Length > 0) { choiceNote.Text = "Le jeu tourne déjà avec larp : ferme-le avant d'ouvrir VODKA."; return; }
+        cfg.Engine = remember ? "vodka" : "ask"; cfg.Save();
+        if (!Vodka.Installed)
+        {
+            // Comme pour larp : la derniere version publiee sur le depot de VODKA, telechargee et installee ici.
+            vodkaInstalling = true;
+            choiceBar.Visibility = Visibility.Visible;
+            choiceNote.Foreground = new SolidColorBrush(Color.FromRgb(0xC9, 0xC2, 0xD6));
+            try
+            {
+                await Vodka.InstallLatest(new Progress<(int pct, string msg)>(p => { choiceBar.Value = p.pct; choiceNote.Text = p.msg; }));
+            }
+            catch (Exception ex)
+            {
+                vodkaInstalling = false;
+                choiceBar.Visibility = Visibility.Collapsed;
+                choiceNote.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x6B));
+                choiceNote.Text = "VODKA n'a pas pu s'installer : " + ex.Message + "\nRéessaie, ou installe-le depuis sa page (bouton ci-dessous).";
+                var page = new Button { Content = "Ouvrir la page de VODKA", Style = (Style)root.FindResource("Btn"), Padding = new Thickness(14, 6, 14, 6), Margin = new Thickness(0, 10, 0, 0), HorizontalAlignment = HorizontalAlignment.Center };
+                page.Click += (s, e) => Process.Start(new ProcessStartInfo(Vodka.Page) { UseShellExecute = true });
+                F<StackPanel>("ChoicePanel").Children.Add(page);
+                return;
+            }
+            vodkaInstalling = false;
+        }
+        try
+        {
+            // Le dossier de donnees que le launcher de VODKA utilise vraiment (il peut avoir ete change chez lui).
+            var td = Vodka.TitleData;
+            Directory.CreateDirectory(td);
+            // Jamais pendant que le jeu tourne deja avec VODKA : il ecrit dans ces fichiers.
+            // Et seulement si la derniere partie lancee d'ici etait larp (ou jamais rien) : une partie VODKA plus
+            // ancienne mais voulue n'est pas ecrasee par larp sans qu'on y ait joue entre-temps.
+            if (cur != null && cfg.SaveFollows && cfg.LastEngine != "vodka" && Process.GetProcessesByName("vodka").Length == 0)
+                Vodka.CarrySaves(cur.DataDir, td, SavesBackupRoot);
+            // Premiere ouverture de VODKA : il reprend les reglages d'image de la version larp actuelle.
+            var ini = Path.Combine(td, "settings.ini");
+            if (cur != null && !File.Exists(ini) && File.Exists(cur.SettingsIni)) File.Copy(cur.SettingsIni, ini);
+            Process.Start(new ProcessStartInfo(Vodka.LauncherExe) { UseShellExecute = true, WorkingDirectory = Vodka.Dir });
+            cfg.LastEngine = "vodka"; cfg.Save();
+            // Scarlett se ferme : VODKA prend la suite. La sauvegarde reviendra vers larp au prochain "Jouer" ici.
+            vodkaOpened = true;
+            Close();
+        }
+        catch (Exception ex) { choiceNote.Text = "VODKA n'a pas pu s'ouvrir : " + ex.Message; }
+    }
+
+    TextBlock choiceNote;
+    ProgressBar choiceBar;
+    Button choiceSelf;
+    void BuildChoice()
+    {
+        if (vodkaInstalling) return; // ne pas effacer la barre pendant l'installation
+        var panel = F<StackPanel>("ChoicePanel");
+        panel.Children.Clear();
+        var pink = new SolidColorBrush(Color.FromRgb(0xFF, 0x4F, 0x8B));
+        var edge = new SolidColorBrush(Color.FromRgb(0x35, 0x2E, 0x42));
+        panel.Children.Add(new Border
+        {
+            Background = new SolidColorBrush(Color.FromRgb(0x22, 0x1D, 0x2C)), CornerRadius = new CornerRadius(14), Padding = new Thickness(14, 5, 14, 5),
+            HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 22),
+            Child = new TextBlock { Text = "Carte détectée : " + gpu.Name, Foreground = new SolidColorBrush(Color.FromRgb(0xC9, 0xC2, 0xD6)), FontSize = 13 },
+        });
+        var remember = new CheckBox { Content = "Retenir mon choix (ouvrir directement la prochaine fois)", ToolTip = "Pour revoir ce choix plus tard : garde Maj enfoncée en ouvrant Scarlett.", IsChecked = cfg.Engine == "larp" || cfg.Engine == "vodka", Foreground = new SolidColorBrush(Color.FromRgb(0xC9, 0xC2, 0xD6)), FontSize = 12.5, Margin = new Thickness(0, 4, 0, 6), HorizontalAlignment = HorizontalAlignment.Center };
+        var grid = new Grid { HorizontalAlignment = HorizontalAlignment.Center };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(300) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(300) });
+        Border Card(string title, string badge, bool recommended, string line1, string line2, Action click)
+        {
+            var sp = new StackPanel();
+            var head = new DockPanel { LastChildFill = false };
+            head.Children.Add(new TextBlock { Text = title, Foreground = Brushes.White, FontSize = 19, FontWeight = FontWeights.SemiBold });
+            var tag = new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(8, 2, 8, 2), Background = new SolidColorBrush(recommended ? Color.FromRgb(0x4A, 0x1E, 0x33) : Color.FromRgb(0x2A, 0x24, 0x36)), VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock { Text = recommended ? "Conseillé pour ta carte" : badge, Foreground = recommended ? pink : new SolidColorBrush(Color.FromRgb(0x9A, 0x93, 0xA8)), FontSize = 11.5 } };
+            DockPanel.SetDock(tag, Dock.Right); head.Children.Add(tag);
+            sp.Children.Add(head);
+            sp.Children.Add(new TextBlock { Text = line1, Foreground = new SolidColorBrush(Color.FromRgb(0xC9, 0xC2, 0xD6)), FontSize = 14, Margin = new Thickness(0, 10, 0, 0) });
+            sp.Children.Add(new TextBlock { Text = line2, Foreground = MutedBrush, FontSize = 12.5, Margin = new Thickness(0, 4, 0, 0), TextWrapping = TextWrapping.Wrap });
+            var card = new Border { Background = new SolidColorBrush(Color.FromRgb(0x1A, 0x16, 0x22)), CornerRadius = new CornerRadius(12), Padding = new Thickness(18, 16, 18, 16),
+                BorderBrush = recommended ? pink : edge, BorderThickness = new Thickness(recommended ? 2 : 1), Cursor = Cursors.Hand, Child = sp };
+            card.MouseEnter += (s, e) => card.Background = new SolidColorBrush(Color.FromRgb(0x22, 0x1D, 0x2C));
+            card.MouseLeave += (s, e) => card.Background = new SolidColorBrush(Color.FromRgb(0x1A, 0x16, 0x22));
+            card.MouseLeftButtonUp += (s, e) => click();
+            return card;
+        }
+        var larp = Card("Scarlett · larp", "AMD", !VendorWantsVodka, "Pour les cartes AMD Radeon",
+            cur == null ? "Aucune version installée : à installer ensuite" : "Version : " + cur.Label, () => ChooseLarp(remember.IsChecked == true));
+        var vodka = Card("VODKA", "NVIDIA", VendorWantsVodka, "Pour les cartes NVIDIA GeForce",
+            Vodka.Installed ? $"{Vodka.VersionText()} installé · ouvre le launcher de VODKA" : "Pas encore installé · un clic l'installe", () => OpenVodka(remember.IsChecked == true));
+        Grid.SetColumn(larp, 0); Grid.SetColumn(vodka, 2);
+        grid.Children.Add(larp); grid.Children.Add(vodka);
+        panel.Children.Add(grid);
+        panel.Children.Add(new TextBlock { Text = "Clique sur une carte pour continuer.", Foreground = MutedBrush, FontSize = 12.5, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 18, 0, 10) });
+        panel.Children.Add(remember);
+        var follow = new CheckBox { Content = "Copier ma sauvegarde quand je change de moteur", IsChecked = cfg.SaveFollows, Foreground = new SolidColorBrush(Color.FromRgb(0xC9, 0xC2, 0xD6)), FontSize = 12.5, HorizontalAlignment = HorizontalAlignment.Center };
+        follow.Click += (s, e) => { cfg.SaveFollows = follow.IsChecked == true; cfg.Save(); };
+        panel.Children.Add(follow);
+        choiceBar = new ProgressBar { Height = 6, Width = 460, Maximum = 100, Margin = new Thickness(0, 18, 0, 0), BorderThickness = new Thickness(0), Visibility = Visibility.Collapsed,
+            Background = new SolidColorBrush(Color.FromRgb(0x2A, 0x24, 0x36)), Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0x4F, 0x8B)) };
+        panel.Children.Add(choiceBar);
+        choiceNote = new TextBlock { Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0xB4, 0x54)), FontSize = 13, HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, MaxWidth = 560, Margin = new Thickness(0, 16, 0, 0) };
+        panel.Children.Add(choiceNote);
+        choiceSelf = new Button { Style = (Style)root.FindResource("Link"), HorizontalAlignment = HorizontalAlignment.Center, FontSize = 13, Margin = new Thickness(0, 14, 0, 0),
+            Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0xB4, 0x54)), Visibility = Visibility.Collapsed };
+        choiceSelf.Click += async (s, e) => await OnSelfUpdate();
+        panel.Children.Add(choiceSelf);
+        RefreshSelf();
     }
 
     void Error(string msg)
@@ -799,6 +1008,7 @@ public partial class MainWin : Window
         Ops.ReadGraphicsInto(cur, cfg);
         cfg.Save();
         RefreshAll();
+        RebuildKeys(); // l'onglet Touches montre le controls.ini de la nouvelle version (sans effet s'il est ferme)
     }
 
     // ---------------- Reglages
@@ -881,7 +1091,7 @@ public partial class MainWin : Window
         Target = setPanel;
         setPanel.Children.Add(new TextBlock { Text = "Réglages", FontSize = 24, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 10) });
         keysPanel = new StackPanel { Visibility = Visibility.Collapsed };
-        Pills("tab", new[] { ("game", "🖥  Graphismes"), ("launcher", "🛠  Installation et outils"), ("hardware", "Dépannage") }, id => ShowTab(id));
+        Pills("tab", new[] { ("game", "🖥  Graphismes"), ("keys", "⌨  Touches"), ("launcher", "🛠  Installation et outils"), ("hardware", "Dépannage") }, id => ShowTab(id));
         tabDesc = Muted("", setPanel, 2);
         tabDesc.TextWrapping = TextWrapping.Wrap;
         tabDesc.Margin = new Thickness(0, 2, 0, 10);
@@ -1305,6 +1515,8 @@ public partial class MainWin : Window
         try
         {
             var dest = Ops.SetSavesAside(cur);
+            // Repartir de zero : la partie VODKA ne doit pas revenir toute seule au prochain "Jouer".
+            cfg.LastEngine = "larp"; cfg.Save();
             MessageBox.Show(dest == null ? "Aucune save à mettre de côté." : "Saves déplacées dans :\n" + dest, "Scarlett Launcher");
         }
         catch (Exception ex) { MessageBox.Show(ex.Message, "Scarlett Launcher : erreur"); }

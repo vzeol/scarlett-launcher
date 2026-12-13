@@ -403,6 +403,8 @@ public partial class MainWin
             "Scarlett Launcher", MessageBoxButton.YesNo, MessageBoxImage.Question);
         if (ok != MessageBoxResult.Yes) return;
         Ops.SetSavesAside(cur);
+        // Partie larp choisie a la main : elle ne doit pas etre remplacee par celle de VODKA au prochain "Jouer".
+        cfg.LastEngine = "larp"; cfg.Save();
         using (var z = ZipFile.OpenRead(dlg.FileName))
             foreach (var e in z.Entries.Where(e => e.Name != "" && (e.FullName.StartsWith("saves/") || e.FullName.StartsWith("storage/"))))
             {
@@ -490,18 +492,23 @@ public partial class MainWin
     StackPanel keysPanel;
 
     // Actions qu'on peut changer, dans l'ordre affiche. Les noms de touches sont ceux que larp comprend.
+    // ATTENTION : dans larp, les noms suivent les BOUTONS de la manette, pas l'action du jeu
+    // ("sprint" = bouton A = sauter, "jump" = X = corps a corps, "crouch" = L3 = courir, "reload" = B = s'accroupir).
+    // Les libelles ci-dessous disent ce que la touche fait vraiment en jeu (verifie dans mouse.rs de larp).
     static readonly (string group, string key, string label)[] KeyActions =
     {
         ("DÉPLACEMENTS", "move_up", "Avancer"), ("DÉPLACEMENTS", "move_down", "Reculer"),
         ("DÉPLACEMENTS", "move_left", "Aller à gauche"), ("DÉPLACEMENTS", "move_right", "Aller à droite"),
-        ("DÉPLACEMENTS", "sprint", "Courir"), ("DÉPLACEMENTS", "jump", "Sauter"), ("DÉPLACEMENTS", "crouch", "S'accroupir"),
-        ("ACTIONS", "enter_vehicle", "Monter / descendre d'un véhicule"), ("ACTIONS", "interact", "Interagir"),
-        ("ACTIONS", "reload", "Recharger"), ("ACTIONS", "melee", "Corps à corps"), ("ACTIONS", "cover", "Se mettre à couvert"),
-        ("ACTIONS", "weapon_wheel", "Roue des armes"), ("ACTIONS", "aim_key", "Viser (en plus du clic droit)"),
-        ("ACTIONS", "shoot_key", "Tirer (en plus du clic gauche)"), ("ACTIONS", "look_behind", "Regarder derrière"),
-        ("ACTIONS", "focus", "Focus (les deux sticks enfoncés)"), ("ACTIONS", "view", "Changer de vue"),
+        ("DÉPLACEMENTS", "crouch", "Courir (bouton L3)"), ("DÉPLACEMENTS", "sprint", "Sauter / grimper (bouton A)"),
+        ("DÉPLACEMENTS", "reload", "S'accroupir / retour (bouton B)"),
+        ("ACTIONS", "enter_vehicle", "Monter en véhicule / interagir (bouton Y)"), ("ACTIONS", "interact", "Croix droite (interactions)"),
+        ("ACTIONS", "jump", "Corps à corps (bouton X)"), ("ACTIONS", "melee", "Corps à corps : touche en plus"),
+        ("ACTIONS", "cover", "Couvert / objet suivant (bouton RB)"),
+        ("ACTIONS", "weapon_wheel", "Roue des armes (bouton LB)"), ("ACTIONS", "aim_key", "Viser (en plus du clic droit)"),
+        ("ACTIONS", "shoot_key", "Tirer (en plus du clic gauche)"), ("ACTIONS", "look_behind", "Regarder derrière (bouton R3)"),
+        ("ACTIONS", "focus", "Focus (les deux sticks enfoncés)"), ("ACTIONS", "view", "Changer de vue (bouton Vue)"),
         ("MENUS", "map", "Carte"), ("MENUS", "menu", "Menu"), ("MENUS", "pause", "Pause"),
-        ("MENUS", "confirm", "Valider"), ("MENUS", "cancel", "Retour"),
+        ("MENUS", "confirm", "Valider dans les menus"), ("MENUS", "cancel", "Retour dans les menus"),
         ("MENUS", "dpad_up", "Croix directionnelle : haut"), ("MENUS", "dpad_down", "Croix directionnelle : bas"),
         ("MENUS", "dpad_left", "Croix directionnelle : gauche"), ("MENUS", "dpad_right", "Croix directionnelle : droite"),
         ("PLUS", "horn", "Klaxon (conduite au clavier)"), ("PLUS", "radio_wheel", "Radio (conduite au clavier)"),
@@ -509,6 +516,27 @@ public partial class MainWin
     };
 
     string KeysFile => Path.Combine(cur.Dir, "controls.ini");
+    static readonly string[] VehicleKeys = { "horn", "radio_wheel", "headlights" };
+
+    // larp accepte plusieurs noms pour une meme touche (SPACEBAR = SPACE, ESCAPE = ESC...) : on les compare
+    // sous leur nom court, celui que l'onglet ecrit. Liste reprise de parse_vk dans le code de larp.
+    static readonly Dictionary<string, string> KeyAliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+    {
+        ["SPACEBAR"] = "SPACE", ["CNTRL"] = "CTRL", ["CONTROL"] = "CTRL", ["LCONTROL"] = "LCTRL", ["LEFT_CTRL"] = "LCTRL", ["LEFTCTRL"] = "LCTRL",
+        ["RCONTROL"] = "RCTRL", ["RIGHT_CTRL"] = "RCTRL", ["RIGHTCTRL"] = "RCTRL", ["LEFT_SHIFT"] = "LSHIFT", ["LEFTSHIFT"] = "LSHIFT",
+        ["RIGHT_SHIFT"] = "RSHIFT", ["RIGHTSHIFT"] = "RSHIFT", ["MENU"] = "ALT", ["LMENU"] = "LALT", ["LEFT_ALT"] = "LALT", ["LEFTALT"] = "LALT",
+        ["RMENU"] = "RALT", ["RIGHT_ALT"] = "RALT", ["RIGHTALT"] = "RALT", ["RETURN"] = "ENTER", ["ESCAPE"] = "ESC", ["BACK"] = "BACKSPACE",
+        ["ARROW_UP"] = "UP", ["ARROW_DOWN"] = "DOWN", ["ARROW_LEFT"] = "LEFT", ["ARROW_RIGHT"] = "RIGHT", ["CAPS"] = "CAPSLOCK",
+        ["INS"] = "INSERT", ["DEL"] = "DELETE", ["PGUP"] = "PAGEUP", ["PGDN"] = "PAGEDOWN", ["MMB"] = "MOUSE3", ["XBUTTON1"] = "MOUSE4", ["XBUTTON2"] = "MOUSE5",
+    };
+    static string KeyNorm(string k)
+    {
+        k = (k ?? "").Trim();
+        if (k.StartsWith("NUMPAD", StringComparison.OrdinalIgnoreCase)) k = "NUM" + k.Substring(6);
+        return KeyAliases.TryGetValue(k, out var c) ? c : k.ToUpperInvariant();
+    }
+    static bool SameKey(string a, string b) => a != null && b != null && KeyNorm(a) == KeyNorm(b);
+    static string Ctx(string key) => VehicleKeys.Contains(key) ? "car:" : "";
     bool keysMore;
     Action<string> capturing;
     Button captureBtn;
@@ -528,6 +556,14 @@ public partial class MainWin
         var file = KeysFile;
         var example = Path.Combine(cur.Dir, "controls.example.ini");
         string Get(string k) => File.Exists(file) ? Ops.ReadFlat(file, k) : Ops.ReadFlat(example, k);
+
+        // "Manette uniquement" coupe le clavier et la souris en jeu : les touches ci-dessous n'auraient aucun effet.
+        if (cfg.PadOnly)
+        {
+            var po = Muted("« Manette uniquement » est activé (onglet Installation et outils) : le clavier et la souris ne marchent pas en jeu, ces touches n'ont donc aucun effet. Décoche-le pour jouer au clavier.", body, 0);
+            po.TextWrapping = TextWrapping.Wrap;
+            po.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0xB4, 0x54));
+        }
 
         // Clavier AZERTY encore en W A S D : on le signale tout en haut.
         if (IsAzerty() && string.Equals(Get("move_up"), "W", StringComparison.OrdinalIgnoreCase) && string.Equals(Get("move_left"), "A", StringComparison.OrdinalIgnoreCase))
@@ -551,9 +587,11 @@ public partial class MainWin
         // Les touches "glisser un stick" (enigmes) ne sont pas affichees mais comptent : larp donne
         // un bouton de souris a une seule action, elles peuvent donc voler celui d'une autre.
         var hidden = new[] { ("", "left_stick_drag", "Énigmes : glisser le stick gauche"), ("", "right_stick_drag", "Énigmes : glisser le stick droit") };
+        // Les touches de conduite (klaxon, radio, phares) ne marchent qu'au volant : partager une touche
+        // avec une action a pied est voulu (G = marcher et klaxon, Q = couvert et radio), pas un doublon.
         foreach (var a in KeyActions.Concat(hidden))
-            foreach (var k in (Get(a.Item2) ?? "").Split(',').Select(x => x.Trim()).Where(x => x != ""))
-                (used.TryGetValue(k, out var l) ? l : used[k] = new List<string>()).Add(a.Item3);
+            foreach (var k in (Get(a.Item2) ?? "").Split(',').Select(x => x.Trim()).Where(x => x != "" && !x.Equals("none", StringComparison.OrdinalIgnoreCase)))
+                (used.TryGetValue(Ctx(a.Item2) + KeyNorm(k), out var l) ? l : used[Ctx(a.Item2) + KeyNorm(k)] = new List<string>()).Add(a.Item3);
 
         var profile = Get("profile");
         foreach (var grp in new[] { "DÉPLACEMENTS", "ACTIONS", "MENUS", "PLUS" })
@@ -570,7 +608,7 @@ public partial class MainWin
             foreach (var a in KeyActions.Where(x => x.group == grp))
             {
                 var val = Get(a.key);
-                var dup = (val ?? "").Split(',').Select(x => x.Trim()).Where(x => x != "" && used.TryGetValue(x, out var l) && l.Count > 1)
+                var dup = (val ?? "").Split(',').Select(x => Ctx(a.key) + KeyNorm(x)).Where(x => used.TryGetValue(x, out var l) && l.Count > 1)
                     .SelectMany(x => used[x]).Where(l => l != a.label).Distinct().ToList();
                 KeyRow(a.key, a.label, val, dup.Count > 0 ? "Même touche que : " + string.Join(", ", dup) : null);
             }
@@ -665,18 +703,20 @@ public partial class MainWin
         {
             try
             {
+                // Meme touche qu'avant : rien a ecrire (sinon "F, E" deviendrait "F" et la touche en plus serait perdue).
+                // "none" = aucune touche : il n'y a rien a donner a l'autre action en echange.
+                var oldFirst = (old ?? "").Split(',').Select(x => x.Trim()).FirstOrDefault(x => x != "" && !x.Equals("none", StringComparison.OrdinalIgnoreCase));
+                if (SameKey(oldFirst, name)) return;
                 EnsureControlsFile(KeysFile);
                 // Touche deja prise par une autre action : elles echangent (l'autre recoit l'ancienne touche),
                 // comme dans les menus des jeux. Sans ancienne touche, l'autre action perd seulement celle-ci.
-                var oldFirst = (old ?? "").Split(',').Select(x => x.Trim()).FirstOrDefault(x => x != "");
-                foreach (var a in KeyActions.Where(x => x.key != key))
+                foreach (var a in KeyActions.Where(x => x.key != key && Ctx(x.key) == Ctx(key)))
                 {
                     var v = Ops.ReadFlat(KeysFile, a.key);
                     if (string.IsNullOrWhiteSpace(v)) continue;
                     var parts = v.Split(',').Select(x => x.Trim()).Where(x => x != "").ToList();
-                    if (string.Equals(oldFirst, name, StringComparison.OrdinalIgnoreCase)) break; // meme touche qu'avant : rien a faire
-                    if (!parts.Any(x => x.Equals(name, StringComparison.OrdinalIgnoreCase))) continue;
-                    parts = parts.Select(x => x.Equals(name, StringComparison.OrdinalIgnoreCase) ? oldFirst : x).Where(x => !string.IsNullOrEmpty(x)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                    if (!parts.Any(x => SameKey(x, name))) continue;
+                    parts = parts.Select(x => SameKey(x, name) ? oldFirst : x).Where(x => !string.IsNullOrEmpty(x)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
                     if (parts.Count == 0) continue; // ne jamais laisser une action sans touche : le doublon reste signale
                     Ops.WriteFlat(KeysFile, a.key, string.Join(", ", parts));
                 }
@@ -963,7 +1003,7 @@ public partial class MainWin
 
     async Task MaybeAutoUpdate()
     {
-        if (!cfg.AutoUpdateLauncher || !SelfUpdate.IsNewer(selfInfo) || Running || busy) return;
+        if (!cfg.AutoUpdateLauncher || !SelfUpdate.IsNewer(selfInfo) || Running || busy || vodkaInstalling || vodkaOpened) return;
         try { selfBusy = true; RefreshSelf(); await SelfUpdate.DownloadAndSwap(selfInfo); Application.Current.Shutdown(); }
         catch (Exception ex) { selfBusy = false; selfError = "échec : " + ex.Message; RefreshSelf(); }
     }
