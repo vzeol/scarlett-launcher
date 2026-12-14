@@ -311,7 +311,7 @@ public partial class MainWin : Window
         var home = F<Button>("SelfBtn");
         bool upd = SelfUpdate.IsNewer(selfInfo);
         var orange = new SolidColorBrush(Color.FromRgb(0xFF, 0xB4, 0x54));
-        home.Content = selfBusy ? "Mise à jour du launcher…" : upd ? $"↑ Launcher {selfInfo.Tag} disponible" : $"Launcher v{V(SelfUpdate.Current)}";
+        home.Content = selfBusy ? "Mise à jour du launcher…" : upd ? $"↑ Launcher {selfInfo.Tag} disponible" : $"Launcher v{V(SelfUpdate.Current)}  ·  made by vzeol";
         home.Foreground = upd || selfBusy ? orange : new SolidColorBrush(Color.FromRgb(0x6E, 0x67, 0x7C));
         home.IsHitTestVisible = upd && !selfBusy;
         // Meme proposition sur l'ecran de choix (le bouton du bas n'est que sur l'accueil).
