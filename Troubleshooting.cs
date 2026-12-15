@@ -29,7 +29,7 @@ internal static class HardwareFixes
 
 public partial class MainWin
 {
-    const string LarpGuide = "https://github.com/larpcity/larp/blob/main/docs/troubleshooting-and-crashes.md";
+    const string LarpGuide = Release.Home + "/src/branch/main/docs/troubleshooting-and-crashes.md";
     static readonly Dictionary<CrashKind, (string title, string steps)> Help = new()
     {
         [CrashKind.Unknown] = ("Le jeu s’est arrêté sans raison connue", "Le launcher n’a pas reconnu la cause. Ouvre le journal pour voir les dernières erreurs, ou crée un rapport ZIP pour demander de l’aide (relis-le avant de le partager : il contient tes journaux et tes réglages)."),
@@ -397,7 +397,7 @@ public partial class MainWin
             }
             if (kind == CrashKind.AmdShader)
             {
-                SmallBtn("Ouvrir les versions AMD de larp", () => OpenShell("https://github.com/larpcity/larp/releases"), actions);
+                SmallBtn("Ouvrir les versions AMD de larp", () => OpenShell(Release.Home + "/releases"), actions);
                 RepairButton("Mettre le cache de côté", SetCacheAside, actions);
                 RepairButton("Passer en Series S", () => ApplySeriesS(), actions);
             }
@@ -492,7 +492,7 @@ public partial class MainWin
                 SmallBtn("Ouvrir crashes.log", () => OpenText(Path.Combine(cur.DataDir, "crashes.log")), actions);
         }
         if (kind == CrashKind.SaveMigration)
-            SmallBtn("Guide de transfert", () => OpenShell("https://github.com/larpcity/larp/blob/main/docs/setup-and-quickstart.md#4-migrating-game-saves-darner--victory--foxhound--larp"), actions);
+            SmallBtn("Guide de transfert", () => OpenShell(Release.Home + "/src/branch/main/docs/setup-and-quickstart.md#4-migrating-game-saves-darner--victory--foxhound--larp"), actions);
         if (kind == CrashKind.LinuxProton)
             SmallBtn("Solutions Linux / Proton", () => OpenShell(LarpGuide + "#4-visual-audio--input-quirks"), actions);
         if (tests.Count > 0)

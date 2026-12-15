@@ -26,7 +26,7 @@ namespace ScarlettLauncher;
 public static class SelfUpdate
 {
     // A changer a chaque release (tag GitHub "v" + cette valeur).
-    public const string VersionText = "1.6.2";
+    public const string VersionText = "1.6.3";
     public const string Repo = "vzeol/scarlett-launcher";
 
     public static Version Current => typeof(SelfUpdate).Assembly.GetName().Version;
@@ -467,7 +467,7 @@ public class Install
 
 public class Release
 {
-    public string Tag = "", Name = "", Body = "", ZipName = "", ZipUrl = "", Sha256 = "";
+    public string Tag = "", Name = "", Body = "", ZipName = "", ZipUrl = "", Sha256 = "", SumsUrl = "";
     public long ZipSize;
     public bool Prerelease;
     public DateTime Published;
@@ -543,11 +543,57 @@ public class Release
     public static bool Amd(string zipName) => Regex.IsMatch((zipName ?? "").ToLowerInvariant(), @"(^|[-_.])(amd|radeon)(?!64)([-_.]|$)");
     public static bool Arc(string zipName) => Regex.IsMatch((zipName ?? "").ToLowerInvariant(), @"(^|[-_.])(arc|intel)([-_.]|$)");
 
+    // larp a quitte GitHub (16/12) pour son propre serveur, annonce sur son site officiel : on le lit en premier,
+    // GitHub reste en secours s'il revient et que le serveur ne repond pas.
+    public const string Home = "https://git.larpcity.xyz/larpcity/larp";
+    const string ServerApi = "https://git.larpcity.xyz/api/v1/repos/larpcity/larp/releases";
+    const string GitHubApi = "https://api.github.com/repos/larpcity/larp/releases?per_page=60";
+    public static string Source = "git.larpcity.xyz/larpcity/larp"; // d'ou vient la derniere liste lue (affiche a l'ecran)
+
+    static async Task<List<Dictionary<string, object>>> FetchList(HttpClient http)
+    {
+        var js = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+        Exception first = null;
+        try
+        {
+            var all = new List<Dictionary<string, object>>();
+            for (int page = 1; page <= 4; page++)
+            {
+                var part = js.Deserialize<List<Dictionary<string, object>>>(await http.GetStringAsync($"{ServerApi}?limit=50&page={page}"));
+                all.AddRange(part);
+                if (part.Count < 50) break;
+            }
+            if (all.Count > 0) { Source = "git.larpcity.xyz/larpcity/larp"; return all; }
+        }
+        catch (Exception e) { first = e; }
+        try
+        {
+            var gh = js.Deserialize<List<Dictionary<string, object>>>(await http.GetStringAsync(GitHubApi));
+            Source = "github.com/larpcity/larp";
+            return gh;
+        }
+        catch { if (first != null) throw first; throw; }
+    }
+
+    // Le serveur de larp ne donne pas l'empreinte de chaque fichier comme GitHub, mais publie SHA256SUMS.txt :
+    // on y lit celle du zip avant de l'installer. Erreur si le fichier existe mais ne peut pas etre lu.
+    public async Task EnsureSha()
+    {
+        if (Sha256 != "" || SumsUrl == "") return;
+        using var http = Http();
+        var text = await http.GetStringAsync(SumsUrl);
+        foreach (var line in text.Split('\n'))
+        {
+            var m = Regex.Match(line.Trim(), @"^([0-9a-fA-F]{64})\s+\*?(.+)$");
+            if (m.Success && string.Equals(Path.GetFileName(m.Groups[2].Value.Trim()), ZipName, StringComparison.OrdinalIgnoreCase))
+            { Sha256 = m.Groups[1].Value.ToLowerInvariant(); return; }
+        }
+    }
+
     public static async Task<List<Release>> All(string vendor)
     {
         using var http = Http();
-        var json = await http.GetStringAsync("https://api.github.com/repos/larpcity/larp/releases?per_page=60");
-        var list = new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Deserialize<List<Dictionary<string, object>>>(json);
+        var list = await FetchList(http);
         var result = new List<Release>();
         var unified = new List<Release>(); // AMD : zip "windows" commun, retenu seulement s'il est plus recent que le dernier build AMD
         foreach (var r in list)
@@ -586,6 +632,7 @@ public class Release
                 ZipUrl = zip["browser_download_url"] as string,
                 ZipSize = Convert.ToInt64(zip["size"]),
                 Sha256 = ((zip.ContainsKey("digest") ? zip["digest"] as string : null) ?? "").Replace("sha256:", "").ToLowerInvariant(),
+                SumsUrl = assets?.Cast<Dictionary<string, object>>().FirstOrDefault(a => string.Equals(a["name"] as string, "SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase))?["browser_download_url"] as string ?? "",
             };
             DateTime.TryParse(r["published_at"] as string, out rel.Published);
             (common ? unified : result).Add(rel);
@@ -632,7 +679,7 @@ public class Release
             .Take(10)
             .Select(l => "•  " + l);
         var s = string.Join("\n", lines);
-        return s == "" ? "Pas de notes de version." : s + "\n\nNotes complètes : github.com/larpcity/larp/releases";
+        return s == "" ? "Pas de notes de version." : s + "\n\nNotes complètes : " + Source + "/releases";
     }
 
     public bool FullShaderRebuild => Regex.IsMatch(Body, @"Shader cache impact:?\s*FULL", RegexOptions.IgnoreCase);
@@ -989,6 +1036,8 @@ public static class Ops
         var zip = Path.Combine(work, r.ZipName);
 
         prog.Report((0, "Téléchargement…"));
+        try { await r.EnsureSha(); }
+        catch (Exception e) { throw new Exception("Impossible de lire l'empreinte publiée par larp (SHA256SUMS.txt) : installation annulée. " + e.Message); }
         using (var http = Release.Http())
         using (var resp = await http.GetAsync(r.ZipUrl, HttpCompletionOption.ResponseHeadersRead))
         {

@@ -912,12 +912,12 @@ public partial class MainWin : Window
         var inst = InstalledOf(shown);
         bool advised = shown == latest && (cur == null || latest.NewerThan(cur.Tag) || Release.Same(latest.Tag, cur.Tag));
         F<TextBlock>("UpdTitle").Text = $"larp {shown.Tag}  ·  {(shown.Stable ? "version stable" : "version bêta")}" + (advised ? "  ·  conseillée" : "");
-        F<TextBlock>("UpdSub").Text = $"Publiée le {shown.Published:dd/MM/yyyy}  ·  officielle (github.com/larpcity/larp)  ·  pour carte {(Release.Amd(shown.ZipName) ? "AMD" : Release.Arc(shown.ZipName) ? "Intel Arc" : "NVIDIA")}";
+        F<TextBlock>("UpdSub").Text = $"Publiée le {shown.Published:dd/MM/yyyy}  ·  officielle ({Release.Source})  ·  pour carte {(Release.Amd(shown.ZipName) ? "AMD" : Release.Arc(shown.ZipName) ? "Intel Arc" : "NVIDIA")}";
         F<TextBlock>("UpdSummary").Text = Summary(shown, inst);
         F<TextBlock>("UpdNotes").Text = shown.ShortNotes();
         SetDetails(false);
         var warn = new List<string>();
-        if (shown.Sha256 == "") warn.Add("Le dépôt ne publie pas d'empreinte pour ce fichier : il ne pourra pas être vérifié.");
+        if (shown.Sha256 == "" && shown.SumsUrl == "") warn.Add("Le dépôt ne publie pas d'empreinte pour ce fichier : il ne pourra pas être vérifié.");
         F<TextBlock>("UpdWarn").Text = string.Join("\n", warn);
         var btn = F<Button>("UpdInstall");
         if (inst != null)
