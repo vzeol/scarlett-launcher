@@ -833,14 +833,14 @@ public partial class MainWin : Window
     void PickLatest()
     {
         if (releases.Count == 0) return;
-        bool onBeta = cur != null && releases.Any(r => r.Tag == cur.Tag && !r.Stable);
+        bool onBeta = cur != null && releases.Any(r => Release.Same(r.Tag, cur.Tag) && !r.Stable);
         latest = releases.Where(r => cfg.TestVersions || onBeta || r.Stable)
                      .OrderByDescending(r => Release.Num(r.Tag) ?? new Version(0, 0)).ThenByDescending(r => r.Published)
                      .FirstOrDefault() ?? releases.FirstOrDefault();
     }
 
     Install InstalledLatest => InstalledOf(latest);
-    Install InstalledOf(Release r) => r == null ? null : installs.FirstOrDefault(i => i.Tag == r.Tag);
+    Install InstalledOf(Release r) => r == null ? null : installs.FirstOrDefault(i => Release.Same(i.Tag, r.Tag));
     List<Release> releases = new();
     bool cameFromSetup; // page des versions ouverte depuis l'assistant : on y revient apres l'install
     Release shown; // version affichee sur la page des mises a jour (choisie dans la liste)
@@ -864,7 +864,7 @@ public partial class MainWin : Window
         cameFromSetup = false;
         if (latest == null) { await CheckUpdates(); if (latest == null) return; }
         // Si ta version est deja plus recente que la conseillee, la page s'ouvre sur la tienne.
-        shown = cur != null && !latest.NewerThan(cur.Tag) ? releases.FirstOrDefault(r => r.Tag == cur.Tag) ?? latest : latest;
+        shown = cur != null && !latest.NewerThan(cur.Tag) ? releases.FirstOrDefault(r => Release.Same(r.Tag, cur.Tag)) ?? latest : latest;
         FillUpdatePage();
         Show("Upd");
     }
@@ -872,7 +872,7 @@ public partial class MainWin : Window
     // " · Stable" / " · Bêta" d'apres le depot (vide tant que la liste n'est pas chargee)
     string CurKind()
     {
-        var r = cur == null ? null : releases.FirstOrDefault(x => x.Tag == cur.Tag);
+        var r = cur == null ? null : releases.FirstOrDefault(x => Release.Same(x.Tag, cur.Tag));
         return r == null ? "" : "  ·  " + r.Kind;
     }
 
@@ -910,9 +910,9 @@ public partial class MainWin : Window
         if (shown == null) return;
         RefreshVersionPicker();
         var inst = InstalledOf(shown);
-        bool advised = shown == latest && (cur == null || latest.NewerThan(cur.Tag) || latest.Tag == cur.Tag);
+        bool advised = shown == latest && (cur == null || latest.NewerThan(cur.Tag) || Release.Same(latest.Tag, cur.Tag));
         F<TextBlock>("UpdTitle").Text = $"larp {shown.Tag}  ·  {(shown.Stable ? "version stable" : "version bêta")}" + (advised ? "  ·  conseillée" : "");
-        F<TextBlock>("UpdSub").Text = $"Publiée le {shown.Published:dd/MM/yyyy}  ·  officielle (github.com/larpcity/larp)  ·  pour carte {(shown.ZipName.Contains("windows-amd") ? "AMD" : shown.ZipName.Contains("windows-arc") ? "Intel Arc" : "NVIDIA")}";
+        F<TextBlock>("UpdSub").Text = $"Publiée le {shown.Published:dd/MM/yyyy}  ·  officielle (github.com/larpcity/larp)  ·  pour carte {(Release.Amd(shown.ZipName) ? "AMD" : Release.Arc(shown.ZipName) ? "Intel Arc" : "NVIDIA")}";
         F<TextBlock>("UpdSummary").Text = Summary(shown, inst);
         F<TextBlock>("UpdNotes").Text = shown.ShortNotes();
         SetDetails(false);
@@ -1424,7 +1424,7 @@ public partial class MainWin : Window
             var rb = new RadioButton { Style = (Style)root.FindResource("Pill"), GroupName = "ver", Tag = i.Folder, IsEnabled = !run && !busy, HorizontalAlignment = HorizontalAlignment.Stretch };
             var sp = new StackPanel();
             sp.Children.Add(new TextBlock { Text = i.Label, FontSize = 13, Foreground = rb.Foreground });
-            sp.Children.Add(new TextBlock { Text = (i.LastPlayed > DateTime.MinValue ? "Dernière partie : " + i.LastPlayed.ToString("dd/MM HH:mm") + "  ·  " : "") + (releases.FirstOrDefault(r => r.Tag == i.Tag) is Release rk ? "Version " + rk.Kind.ToLowerInvariant() : i.Tag), FontSize = 11, Foreground = new SolidColorBrush(Color.FromRgb(0x8A, 0x83, 0x98)), TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap });
+            sp.Children.Add(new TextBlock { Text = (i.LastPlayed > DateTime.MinValue ? "Dernière partie : " + i.LastPlayed.ToString("dd/MM HH:mm") + "  ·  " : "") + (releases.FirstOrDefault(r => Release.Same(r.Tag, i.Tag)) is Release rk ? "Version " + rk.Kind.ToLowerInvariant() : i.Tag), FontSize = 11, Foreground = new SolidColorBrush(Color.FromRgb(0x8A, 0x83, 0x98)), TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap });
             rb.Content = sp;
             rb.IsChecked = cur != null && i.Dir == cur.Dir;
             var inst = i;

@@ -55,7 +55,7 @@ public static class Vodka
             if (File.Exists(log))
                 foreach (var l in File.ReadLines(log).Take(40))
                 {
-                    var m = Regex.Match(l, @"^##\s*v?(\d+\.\d+\.\d+)");
+                    var m = Regex.Match(l, @"^##\s*\[?v?(\d+\.\d+(?:\.\d+)?(?:-[0-9a-z.]+)?)", RegexOptions.IgnoreCase); // ## v0.7.5, ## [0.8], ## v0.8.0-rc.1
                     if (m.Success) return "v" + m.Groups[1].Value;
                 }
         }

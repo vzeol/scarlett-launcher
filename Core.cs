@@ -26,7 +26,7 @@ namespace ScarlettLauncher;
 public static class SelfUpdate
 {
     // A changer a chaque release (tag GitHub "v" + cette valeur).
-    public const string VersionText = "1.6.1";
+    public const string VersionText = "1.6.2";
     public const string Repo = "vzeol/scarlett-launcher";
 
     public static Version Current => typeof(SelfUpdate).Assembly.GetName().Version;
@@ -74,10 +74,17 @@ public static class SelfUpdate
             }
             File.WriteAllBytes(tmp, bytes);
         }
-        if (File.Exists(OldPath)) File.Delete(OldPath);
-        File.Move(exe, OldPath);
+        // L'ancien .old.exe peut etre bloque (une ancienne fenetre encore ouverte, un antivirus) :
+        // on prend alors un nom libre au lieu d'abandonner ; CleanupOld fera le menage plus tard.
+        var old = OldPath;
+        if (File.Exists(old))
+        {
+            try { File.SetAttributes(old, FileAttributes.Normal); File.Delete(old); }
+            catch { old = Path.Combine(Path.GetDirectoryName(exe), Path.GetFileNameWithoutExtension(exe) + ".old-" + DateTime.Now.Ticks + ".exe"); }
+        }
+        File.Move(exe, old);
         try { File.Move(tmp, exe); }
-        catch { File.Move(OldPath, exe); throw; }
+        catch { File.Move(old, exe); throw; }
         Process.Start(new ProcessStartInfo(exe, "--after-update " + Process.GetCurrentProcess().Id) { WorkingDirectory = Path.GetDirectoryName(exe), UseShellExecute = true });
     }
 
@@ -86,8 +93,16 @@ public static class SelfUpdate
     {
         for (int n = 0; n < 10 && File.Exists(OldPath); n++)
         {
-            try { File.Delete(OldPath); } catch { System.Threading.Thread.Sleep(300); }
+            try { File.SetAttributes(OldPath, FileAttributes.Normal); File.Delete(OldPath); } catch { System.Threading.Thread.Sleep(300); }
         }
+        // Les copies de secours nommees .old-<n>.exe (ancienne copie bloquee pendant une mise a jour).
+        try
+        {
+            var dir = Path.GetDirectoryName(ExePath);
+            foreach (var f in Directory.GetFiles(dir, Path.GetFileNameWithoutExtension(ExePath) + ".old-*.exe"))
+                try { File.SetAttributes(f, FileAttributes.Normal); File.Delete(f); } catch { }
+        }
+        catch { }
     }
 }
 
@@ -433,7 +448,7 @@ public class Install
             var i = new Install { Dir = d };
             var bt = Path.Combine(d, "BUILD.txt");
             if (File.Exists(bt)) i.Build = File.ReadLines(bt).FirstOrDefault() ?? "";
-            var m = Regex.Match(i.Build, @"v\d+\.\d+\.\d+(-[a-z]+\d*(\.\d+)?)*", RegexOptions.IgnoreCase); // ex. v1.3.0-amd-rc.1, v1.3.1-rc.3-test1 en entier
+            var m = Regex.Match(i.Build, @"\bv?\d+\.\d+(?:\.\d+){0,2}[a-z]?(?:[-_.][0-9a-z]+)*", RegexOptions.IgnoreCase); // ex. v1.3.0-amd-rc.1, v1.3.1-rc.3-test1, v1.4-amd-rc.1, 1.4.0_amd_rc2 en entier
             i.Tag = m.Success ? m.Value : "";
             // "Windows AMD" / "Windows NVIDIA" / "Windows Intel Arc" dans BUILD.txt ; aucun = build commun (si larp fusionne), sans alerte.
             i.Flavor = Regex.IsMatch(i.Build, "amd", RegexOptions.IgnoreCase) ? "amd"
@@ -461,18 +476,57 @@ public class Release
     public static Version Num(string tag)
     {
         // Une pre-version (rc, beta, alpha) passe avant la version finale : v1.3.0-amd-rc.1 < v1.3.0-amd < v1.3.0-amd.2.
-        var m = Regex.Match(tag ?? "", @"(\d+)\.(\d+)\.(\d+)(?:-(?!rc|beta|alpha|pre)[a-z]+(?:\.(\d+))?)?(?:-(rc|beta|alpha|pre)(?:\.?(\d+))?)?", RegexOptions.IgnoreCase);
+        // Lecture tolerante, mot par mot, pour survivre aux noms imprevus :
+        //   v1.4 = v1.4.0 ; v1.4.0.1 > v1.4.0 ; v1.4.0b > v1.4.0a > v1.4.0 ; separateurs - _ . ou rien (rc1, amd2) ;
+        //   plusieurs mots de carte (windows-amd-arc-rc.1) ; ordre libre (rc1-amd) ;
+        //   correctifs (hotfix, fix2, patch1, r2, v2, respin, rc.1.1) plus recents que la version qu'ils corrigent ;
+        //   dev/nightly/test < alpha < beta < pre/preview < rc < finale (final/stable ne changent rien).
+        var m = Regex.Match(tag ?? "", @"(\d+)\.(\d+)(?:\.(\d+))?(?:\.(\d+))?([a-z](?![a-z]))?", RegexOptions.IgnoreCase);
         if (!m.Success) return null;
-        int rev = m.Groups[5].Success ? (m.Groups[6].Success ? int.Parse(m.Groups[6].Value) : 0)
-                                      : 1000 + (m.Groups[4].Success ? int.Parse(m.Groups[4].Value) : 0);
-        return new Version(int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value), int.Parse(m.Groups[3].Value), rev);
+        int I(Group g, int max) => g.Success && int.TryParse(g.Value, out var x) ? Math.Min(x, max) : 0;
+        var rest = (tag ?? "").Substring(m.Index + m.Length);
+        var stop = rest.IndexOfAny(new[] { ' ', '+', '(', '[', '\t' });
+        if (stop >= 0) rest = rest.Substring(0, stop);
+        var tok = Regex.Matches(rest.ToLowerInvariant(), @"[a-z]+|\d+").Cast<Match>().Select(t => t.Value).ToList();
+        int pre = -1, preNum = 0, bump = 0;
+        int Next(ref int i, int dflt) => i + 1 < tok.Count && char.IsDigit(tok[i + 1][0]) && int.TryParse(tok[++i], out var n) ? Math.Min(n, 9999) : dflt;
+        for (int i = 0; i < tok.Count; i++)
+        {
+            var w = tok[i];
+            int rank = w switch
+            {
+                "rc" => 4, "pre" or "preview" => 3, "beta" => 2, "alpha" => 1,
+                "dev" or "nightly" or "test" or "canary" or "snapshot" or "exp" or "experimental" => 0, _ => -1,
+            };
+            if (char.IsDigit(w[0])) bump += int.TryParse(w, out var n) ? Math.Min(n, 9999) : 0; // rc.1.1, -1
+            else if (rank >= 0) { if (pre < 0) { pre = rank; preNum = Next(ref i, 0); } else Next(ref i, 0); } // un 2e mot de test apres rc.1 ne change rien
+            else if (w is "hotfix" or "fix" or "patch" or "respin" or "refresh" or "rebuild" or "r" or "v" or "rev") bump += Next(ref i, 1);
+            else if (w is "final" or "stable" or "release" or "ga") { }
+            else bump += Next(ref i, 0); // mot de carte (amd, arc, windows...) suivi d'un numero : amd.2, amd2
+        }
+        int letter = m.Groups[5].Success ? char.ToLowerInvariant(m.Groups[5].Value[0]) - 'a' + 1 : 0;
+        int rev = pre >= 0 ? pre * 10000 + Math.Min(preNum, 999) * 10 + Math.Min(bump, 9)
+                           : 100000 + I(m.Groups[4], 9999) * 10000 + letter * 1000 + Math.Min(bump, 999);
+        return new Version(I(m.Groups[1], 99999), I(m.Groups[2], 99999), I(m.Groups[3], 99999), rev);
     }
 
     // Vraiment plus recente que la version installee ? (une stable plus ancienne qu'une version de test n'est pas "nouvelle")
+    // Un tag illisible n'est jamais annonce comme "plus recent" (sinon il le serait pour toujours) ;
+    // une version installee sans numero lisible (build perso) se voit proposer la derniere, comme avant.
     public bool NewerThan(string installedTag)
     {
         var a = Num(Tag); var b = Num(installedTag);
-        return a == null || b == null || a > b;
+        if (a == null) return false;
+        return b == null || a > b;
+    }
+
+    // Meme version ? Le tag de la release (v1.4-rc.1) et celui ecrit dans BUILD.txt (v1.4-amd-rc.1)
+    // peuvent differer seulement par la carte : on compare les numeros, pas le texte.
+    public static bool Same(string a, string b)
+    {
+        if (string.Equals(a, b, StringComparison.OrdinalIgnoreCase)) return !string.IsNullOrEmpty(a);
+        var x = Num(a); var y = Num(b);
+        return x != null && y != null && x == y;
     }
 
     // Stable = version officielle du depot ; Test = marquee "pre-release" par larp.
@@ -485,6 +539,10 @@ public class Release
     // Toutes les versions Windows publiees pour cette carte, de la plus recente a la plus ancienne.
     // Le build est reconnu au nom du fichier : "windows-amd" pour AMD, "windows-arc" pour Intel Arc,
     // "windows" sans "amd" ni "arc" pour NVIDIA. Une carte Intel prend le build Arc, sinon celui de NVIDIA (comme avant).
+    // Carte visee d'apres le nom du zip ("amd64" n'est pas une carte AMD).
+    public static bool Amd(string zipName) => Regex.IsMatch((zipName ?? "").ToLowerInvariant(), @"(^|[-_.])(amd|radeon)(?!64)([-_.]|$)");
+    public static bool Arc(string zipName) => Regex.IsMatch((zipName ?? "").ToLowerInvariant(), @"(^|[-_.])(arc|intel)([-_.]|$)");
+
     public static async Task<List<Release>> All(string vendor)
     {
         using var http = Http();
@@ -498,14 +556,19 @@ public class Release
             if (r["draft"] is bool d && d) continue;
             var body = r["body"] as string ?? "";
             var assets = r["assets"] as System.Collections.ArrayList;
-            Dictionary<string, object> Find(Func<string, bool> ok) => assets?.Cast<Dictionary<string, object>>().FirstOrDefault(a =>
+            // Zip complet pour Windows : "...-FULL.zip" de preference, sinon un .zip qui n'est ni une mise a jour
+            // partielle ni des symboles/sources. "windows", "win64", "win-x64" comptent ; "amd64" n'est PAS une carte AMD.
+            static bool Win(string n) => (n.Contains("windows") || Regex.IsMatch(n, @"(^|[-_.])win(64|-?x64)?([-_.]|$)")) && !Regex.IsMatch(n, "linux|macos|darwin");
+            Dictionary<string, object> Find(Func<string, bool> ok)
             {
-                var n = (a["name"] as string ?? "").ToLowerInvariant();
-                return n.EndsWith("full.zip") && n.Contains("windows") && ok(n);
-            });
-            bool Nvidia(string n) => !n.Contains("amd") && !n.Contains("windows-arc");
-            var zip = vendor == "amd" ? Find(n => n.Contains("windows-amd"))
-                    : vendor == "intel" ? Find(n => n.Contains("windows-arc")) ?? Find(Nvidia)
+                var zips = assets?.Cast<Dictionary<string, object>>().Select(a => (a, n: (a["name"] as string ?? "").ToLowerInvariant()))
+                    .Where(x => x.n.EndsWith(".zip") && Win(x.n) && ok(x.n)).ToList() ?? new();
+                return zips.FirstOrDefault(x => x.n.EndsWith("full.zip")).a
+                    ?? zips.FirstOrDefault(x => !Regex.IsMatch(x.n, "update|patch|delta|symbol|pdb|debug|source|src")).a;
+            }
+            bool Nvidia(string n) => !Amd(n) && !Arc(n);
+            var zip = vendor == "amd" ? Find(Amd)
+                    : vendor == "intel" ? Find(Arc) ?? Find(Nvidia)
                     : Find(Nvidia);
             bool common = false;
             // Si larp fusionne un jour ses builds, le zip "windows" servira aussi aux cartes AMD.
@@ -532,7 +595,7 @@ public class Release
         // Carte Intel : une fois que larp publie des builds Arc, les builds NVIDIA de la meme epoque ne sont plus proposes.
         if (vendor == "intel")
         {
-            var arc = result.Where(x => x.ZipName.ToLowerInvariant().Contains("windows-arc")).ToList();
+            var arc = result.Where(x => Arc(x.ZipName)).ToList();
             if (arc.Count > 0)
             {
                 var firstArc = arc.Min(x => x.Published);

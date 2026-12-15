@@ -1122,7 +1122,7 @@ public partial class MainWin
     {
         var btn = F<Button>("VerBtn");
         var list = new StackPanel();
-        string Kind(Install i) { var r = releases.FirstOrDefault(x => x.Tag == i.Tag); return r == null ? "" : "  ·  " + r.Kind; }
+        string Kind(Install i) { var r = releases.FirstOrDefault(x => Release.Same(x.Tag, i.Tag)); return r == null ? "" : "  ·  " + r.Kind; }
         foreach (var i in installs)
         {
             var inst = i;
@@ -1245,7 +1245,7 @@ public partial class MainWin
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var left = new StackPanel { Orientation = Orientation.Horizontal };
         left.Children.Add(new TextBlock { Text = r.Tag, FontSize = 13.5, Foreground = Brushes.White, FontWeight = r == shown ? FontWeights.Bold : FontWeights.Normal });
-        if (r == latest && (cur == null || latest.NewerThan(cur.Tag) || latest.Tag == cur.Tag)) left.Children.Add(new TextBlock { Text = "  conseillée", FontSize = 12, Foreground = OkBrush, VerticalAlignment = VerticalAlignment.Center });
+        if (r == latest && (cur == null || latest.NewerThan(cur.Tag) || Release.Same(latest.Tag, cur.Tag))) left.Children.Add(new TextBlock { Text = "  conseillée", FontSize = 12, Foreground = OkBrush, VerticalAlignment = VerticalAlignment.Center });
         var right = new TextBlock { Text = r.Published.ToString("dd/MM") + (state != "" ? "  ·  " + state : ""), FontSize = 12, Foreground = state == "utilisée" ? OkBrush : MutedBrush, VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(right, 1);
         g.Children.Add(left); g.Children.Add(right);
