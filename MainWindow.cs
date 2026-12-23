@@ -71,11 +71,29 @@ public static class Program
         }
         SelfUpdate.CleanupOld();
         using var mutex = new Mutex(true, "Scarlett-Launcher-" + Config.Dir.ToLowerInvariant().Replace('\\', '_').Replace(':', '_'), out bool first); // un par dossier : une copie portable ailleurs peut tourner en meme temps
-        if (!first) { MessageBox.Show("Le launcher est déjà ouvert.", "Scarlett Launcher"); return; }
+        // Deja ouvert (souvent range a cote de l'heure pendant VODKA) : on ramene sa fenetre au lieu d'un message.
+        var showName = "Scarlett-Show-" + Config.Dir.ToLowerInvariant().Replace('\\', '_').Replace(':', '_');
+        if (!first)
+        {
+            try
+            {
+                using var ask = EventWaitHandle.OpenExisting(showName);
+                AllowSetForegroundWindow(-1);
+                ask.Set();
+                return;
+            }
+            catch { }
+            MessageBox.Show("Le launcher est déjà ouvert.", "Scarlett Launcher"); return;
+        }
         var app = new Application();
         app.DispatcherUnhandledException += (s, e) => { MessageBox.Show(e.Exception.Message, "Scarlett Launcher : erreur"); e.Handled = true; };
-        app.Run(new MainWin());
+        var win = new MainWin();
+        using var show = new EventWaitHandle(false, EventResetMode.AutoReset, showName);
+        ThreadPool.RegisterWaitForSingleObject(show, (s, timedOut) => app.Dispatcher.BeginInvoke(new Action(() => win.FromTray(true))), null, -1, false);
+        app.Run(win);
     }
+
+    [System.Runtime.InteropServices.DllImport("user32")] static extern bool AllowSetForegroundWindow(int pid);
 }
 
 public partial class MainWin : Window
@@ -434,8 +452,8 @@ public partial class MainWin : Window
             if (Program.Capturing) { if (NeedsSetup) { Show("Setup"); RefreshSetup(); } }
             // Maj enfoncee au demarrage : l'ecran de choix revient, meme si un choix est retenu.
             else if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0) ShowChoice();
-            // Choix VODKA retenu : Scarlett se ferme en l'ouvrant, donc il cherche d'abord sa propre mise a jour
-            // (sinon il ne se mettrait plus jamais a jour). Une mise a jour le redemarre, et VODKA s'ouvre ensuite.
+            // Choix VODKA retenu : Scarlett cherche d'abord sa propre mise a jour, avant d'ouvrir VODKA
+            // (jamais pendant une partie). Une mise a jour le redemarre, et VODKA s'ouvre ensuite.
             // (VODKA desinstalle entre-temps : on montre l'ecran de choix plutot que de le retelecharger sans clic.)
             // VODKA n'a pas besoin d'une version de larp : ce cas passe avant l'installation de larp.
             else if (cfg.Engine == "vodka" && Vodka.Installed) { ShowChoice(); await CheckSelf(); await MaybeAutoUpdate(); if (selfBusy) return;
@@ -443,7 +461,7 @@ public partial class MainWin : Window
                 // (Une version que la personne a choisi d'ignorer ne bloque pas.)
                 if (SelfUpdate.IsNewer(selfInfo) && cfg.IgnoredSelf != selfInfo.Tag) { await CheckUpdates(); return; }
                 // Pendant la verification, la personne a pu choisir elle-meme (larp, ou VODKA) : on ne fait rien de plus.
-                if (userChose || vodkaOpened || vodkaInstalling) { await CheckUpdates(); return; }
+                if (userChose || vodkaInstalling) { await CheckUpdates(); return; }
                 OpenVodka(true, byUser: false); return; }
             // Choix larp retenu : accueil, ou installation de larp s'il manque quelque chose.
             else if (cfg.Engine == "larp") { if (NeedsSetup) { Show("Setup"); RefreshSetup(); } }
@@ -588,6 +606,7 @@ public partial class MainWin : Window
         bool r = Running;
         if (r || r != wasRunning) RefreshPlay();
         if (r != wasRunning) { OnRunningChanged(r); wasRunning = r; RefreshSettings(); RebuildGame(); RebuildKeys(); Freeze(r); }
+        VodkaTick(r);
         if (F<FrameworkElement>("Journal").Visibility == Visibility.Visible && r) RefreshJournal(false);
         if (!r) _ = CollectCrash();
         if (!r && pendingProposal != null && !askOpen && !busy) { var c = pendingProposal; pendingProposal = null; _ = ProposeCrashFix(c); }
@@ -685,16 +704,78 @@ public partial class MainWin : Window
     // ou VODKA est desinstallee.
     static string SavesBackupRoot => Path.Combine(Config.Dir, "sauvegardes-avant-copie");
 
-    bool vodkaInstalling, vodkaOpened, userChose;
+    // Partie VODKA en cours : meme statut Discord que pour larp. On attend que le titre soit charge, car vodka.exe
+    // tourne aussi pour ses taches de preparation. Marche aussi si VODKA a ete ouvert sans passer par Scarlett.
+    bool vodkaShown;
+    int vodkaTicks;
+    void VodkaTick(bool larpRunning)
+    {
+        if (larpRunning) vodkaShown = false; // le statut est celui de larp
+        if (vodkaTicks++ % 3 != 0) return;
+        bool game = Vodka.GameOpen;
+        // VODKA ferme pour de bon (une quinzaine de secondes, le temps qu'une fenetre laisse la place au jeu) :
+        // Scarlett revient a l'ecran, sans prendre la main sur ce que la personne fait.
+        if (!inTray || game || Vodka.LauncherOpen) vodkaGone = 0;
+        else if (++vodkaGone >= 5) { vodkaGone = 0; FromTray(false); }
+        if (larpRunning) return;
+        if (vodkaShown && !game) { vodkaShown = false; Presence.Stop(); }
+        else if (!vodkaShown && game && cfg.DiscordStatus)
+        {
+            Live.Target = "vodka";
+            if (Live.Ready()) { vodkaShown = true; Presence.Start("", DateTime.Now); }
+        }
+    }
+
+    // Pendant VODKA, Scarlett se range a cote de l'heure (comme Discord) : un clic sur son icone le ramene.
+    System.Windows.Forms.NotifyIcon tray;
+    bool inTray;
+    int vodkaGone;
+    void ToTray()
+    {
+        try
+        {
+            if (tray == null)
+            {
+                var menu = new System.Windows.Forms.ContextMenuStrip();
+                menu.Items.Add("Ouvrir Scarlett", null, (s, e) => FromTray(true));
+                menu.Items.Add("Quitter", null, (s, e) => Close());
+                tray = new System.Windows.Forms.NotifyIcon
+                {
+                    Icon = System.Drawing.Icon.ExtractAssociatedIcon(SelfUpdate.ExePath), Text = "Scarlett Launcher", ContextMenuStrip = menu,
+                };
+                tray.MouseClick += (s, e) => { if (e.Button == System.Windows.Forms.MouseButtons.Left) FromTray(true); };
+                tray.BalloonTipClicked += (s, e) => FromTray(true);
+                Closed += (s, e) => { tray.Visible = false; tray.Dispose(); };
+            }
+            tray.Visible = true;
+            inTray = true; vodkaGone = 0;
+            Hide();
+            tray.ShowBalloonTip(5000, "Scarlett est toujours là", cfg.DiscordStatus ? "Il s'est rangé à côté de l'heure, pour ton statut Discord." : "Il s'est rangé à côté de l'heure.", System.Windows.Forms.ToolTipIcon.None);
+        }
+        catch { if (!inTray) WindowState = WindowState.Minimized; } // pas d'icone possible : barre des taches
+    }
+
+    public void FromTray(bool activate)
+    {
+        inTray = false;
+        if (tray != null) tray.Visible = false;
+        ShowActivated = activate;
+        Show();
+        if (WindowState == WindowState.Minimized) SystemCommands.RestoreWindow(this);
+        if (activate) Activate();
+    }
+
+    bool vodkaInstalling, userChose;
     async void OpenVodka(bool remember, bool byUser = true)
     {
-        if (vodkaInstalling || vodkaOpened) return;
+        if (vodkaInstalling) return;
         if (byUser) userChose = true;
         // Le launcher est en train de se mettre a jour (il va se fermer et se rouvrir) : on attend.
         if (selfBusy) { choiceNote.Text = "Le launcher se met à jour, il va se rouvrir : réessaie dans un instant."; return; }
         // Scarlett rouvert pendant une partie larp : pas de deuxieme jeu en meme temps.
         if (Ops.Larps().Length > 0) { choiceNote.Text = "Le jeu tourne déjà avec larp : ferme-le avant d'ouvrir VODKA."; return; }
         cfg.Engine = remember ? "vodka" : "ask"; cfg.Save();
+        if (Vodka.GameOpen) { choiceNote.Text = "Le jeu tourne déjà avec VODKA."; return; }
         if (!Vodka.Installed)
         {
             // Comme pour larp : la derniere version publiee sur le depot de VODKA, telechargee et installee ici.
@@ -731,11 +812,18 @@ public partial class MainWin : Window
             // Premiere ouverture de VODKA : il reprend les reglages d'image de la version larp actuelle.
             var ini = Path.Combine(td, "settings.ini");
             if (cur != null && !File.Exists(ini) && File.Exists(cur.SettingsIni)) File.Copy(cur.SettingsIni, ini);
-            Process.Start(new ProcessStartInfo(Vodka.LauncherExe) { UseShellExecute = true, WorkingDirectory = Vodka.Dir });
+            bool already = Vodka.LauncherOpen;
+            if (!already) Process.Start(new ProcessStartInfo(Vodka.LauncherExe) { UseShellExecute = true, WorkingDirectory = Vodka.Dir });
             cfg.LastEngine = "vodka"; cfg.Save();
-            // Scarlett se ferme : VODKA prend la suite. La sauvegarde reviendra vers larp au prochain "Jouer" ici.
-            vodkaOpened = true;
-            Close();
+            // Scarlett reste ouvert, comme avec larp : il affiche le statut Discord pendant la partie (VodkaTick).
+            // La sauvegarde reviendra vers larp au prochain "Jouer" ici.
+            choiceBar.Visibility = Visibility.Collapsed;
+            choiceNote.Foreground = new SolidColorBrush(Color.FromRgb(0xC9, 0xC2, 0xD6));
+            choiceNote.Text = (already ? "VODKA est déjà ouvert : lance ta partie depuis sa fenêtre." : "VODKA est ouvert : lance ta partie depuis sa fenêtre.")
+                + (cfg.DiscordStatus ? "\nLaisse Scarlett ouvert pour garder ton statut Discord." : "");
+            // Scarlett se range tout seul des que la fenetre de VODKA est la : une seule fenetre a l'ecran.
+            for (int i = 0; i < 20 && !Vodka.LauncherVisible; i++) await Task.Delay(500);
+            if (Vodka.LauncherVisible && !inTray) ToTray();
         }
         catch (Exception ex) { choiceNote.Text = "VODKA n'a pas pu s'ouvrir : " + ex.Message; }
     }

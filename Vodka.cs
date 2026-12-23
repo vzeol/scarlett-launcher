@@ -24,6 +24,26 @@ public static class Vodka
     public static string Exe => Path.Combine(Dir, "vodka.exe");
     public static string LauncherExe => Path.Combine(Dir, "vodka-launcher.exe");
     public static bool Installed => File.Exists(Exe) && File.Exists(LauncherExe);
+    // Le jeu tourne avec VODKA / la fenetre de son launcher est ouverte.
+    public static bool GameOpen => IsOpen("vodka");
+    public static bool LauncherOpen => IsOpen("vodka-launcher");
+    public static bool LauncherVisible
+    {
+        get
+        {
+            bool seen = false;
+            foreach (var p in Process.GetProcessesByName("vodka-launcher"))
+                using (p) try { seen |= p.MainWindowHandle != IntPtr.Zero; } catch { }
+            return seen;
+        }
+    }
+    static bool IsOpen(string name)
+    {
+        var ps = Process.GetProcessesByName(name);
+        foreach (var p in ps) p.Dispose();
+        return ps.Length > 0;
+    }
+
     static string Home => Path.Combine(Roaming, "app.skuza.vodka");
     static string ConfigFile => Path.Combine(Home, "launcher-config.json");
 

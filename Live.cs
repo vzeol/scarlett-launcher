@@ -183,7 +183,13 @@ namespace ScarlettLauncher
             if (!ReadProcessMemory(h, new IntPtr(a), dst, new IntPtr(dst.Length), out IntPtr r) || r.ToInt64() != dst.Length) throw new InvalidOperationException();
         }
 
-        // ---- trouver larp.exe et l'image du titre
+        // Programme qui fait tourner le jeu : « larp », ou « vodka » (base sur larp, meme image du titre).
+        public static string Target = "larp";
+
+        // Vrai quand la partie est lisible (image du titre chargee).
+        public static bool Ready() { try { return Attach(); } catch { return false; } }
+
+        // ---- trouver larp.exe (ou vodka.exe) et l'image du titre
         static bool Attach()
         {
             if (h != IntPtr.Zero)
@@ -191,8 +197,14 @@ namespace ScarlettLauncher
                 try { if (!Process.GetProcessById(pid).HasExited) return true; } catch { }
                 Detach();
             }
-            var p = Process.GetProcessesByName("larp").FirstOrDefault();
-            if (p == null) return false;
+            // Il peut y avoir plusieurs processus du meme nom : on garde celui qui a charge le titre.
+            foreach (var p in Process.GetProcessesByName(Target))
+                using (p) if (AttachTo(p)) return true;
+            return false;
+        }
+
+        static bool AttachTo(Process p)
+        {
             var hp = OpenProcess(0x1000 | 0x10, false, p.Id); // QUERY_LIMITED_INFORMATION | VM_READ : lecture seule
             if (hp == IntPtr.Zero) return false;
             var mods = new IntPtr[2048];

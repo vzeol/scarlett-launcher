@@ -313,6 +313,7 @@ public partial class MainWin
             picturePending = presetPending ? Ops.ReadPictureRaw(cur.SettingsIni) : null;
             if (cfg.DiscordStatus)
             {
+                Live.Target = "larp";
                 // Ligne legere : temps de jeu cumule sur cette version (le chrono de la partie, Discord l'affiche seul).
                 var h = cur != null && cfg.Playtime.TryGetValue(cur.Folder, out var mins) ? (int)(mins / 60) : 0;
                 var parts = new List<string>();
@@ -857,7 +858,7 @@ public partial class MainWin
         Row("shortcut", "Raccourci sur le bureau", "Pour ouvrir le launcher sans aller le chercher. Suit le launcher si tu déplaces son dossier", v => { if (!SetShortcut(v)) RefreshExtras(); });
         Row("testver", "Me proposer aussi les versions bêta de larp", "Plus récentes mais parfois des bugs. Sinon seules les versions stables sont proposées. Toutes restent au choix dans la liste des versions", v => { cfg.TestVersions = v; cfg.Save(); _ = CheckUpdates(); });
         if (Presence.Available)
-            Row("discord", "Afficher « Joue à Scarlett » sur Discord", "Pendant une partie, avec le temps de jeu. Marche avec l'appli Discord (ou Serein) ouverte sur ce PC", v => { cfg.DiscordStatus = v; cfg.Save(); });
+            Row("discord", "Afficher « Joue à Scarlett » sur Discord", "Pendant une partie, avec larp ou VODKA. Laisse Scarlett ouvert. Marche avec l'appli Discord (ou Serein) ouverte sur ce PC", v => { cfg.DiscordStatus = v; cfg.Save(); });
         Row("autorepair", "Proposer une solution quand le jeu plante", "Si la cause est connue, le launcher l’explique et propose la solution du guide de larp. Rien ne change sans ton accord", v => { cfg.AutoCrashRepair = v; cfg.Save(); });
         Row("autoupd", "Installer tout seul les mises à jour du launcher", "Au démarrage, jamais pendant une partie", v => { cfg.AutoUpdateLauncher = v; cfg.Save(); });
     }
@@ -1003,7 +1004,7 @@ public partial class MainWin
 
     async Task MaybeAutoUpdate()
     {
-        if (!cfg.AutoUpdateLauncher || !SelfUpdate.IsNewer(selfInfo) || Running || busy || vodkaInstalling || vodkaOpened) return;
+        if (!cfg.AutoUpdateLauncher || !SelfUpdate.IsNewer(selfInfo) || Running || busy || vodkaInstalling || Vodka.GameOpen) return;
         try { selfBusy = true; RefreshSelf(); await SelfUpdate.DownloadAndSwap(selfInfo); Application.Current.Shutdown(); }
         catch (Exception ex) { selfBusy = false; selfError = "échec : " + ex.Message; RefreshSelf(); }
     }
