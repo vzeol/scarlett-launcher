@@ -186,8 +186,10 @@ namespace ScarlettLauncher
         // Programme qui fait tourner le jeu : « larp », ou « vodka » (base sur larp, meme image du titre).
         public static string Target = "larp";
 
-        // Vrai quand la partie est lisible (image du titre chargee).
-        public static bool Ready() { try { return Attach(); } catch { return false; } }
+        // Vrai quand le titre est charge, meme dans une version que ces adresses ne connaissent pas
+        // (le statut reste alors « En jeu », comme avec larp).
+        public static bool Ready() { try { titleSeen = false; return Attach() || titleSeen; } catch { return false; } }
+        static bool titleSeen;
 
         // ---- trouver larp.exe (ou vodka.exe) et l'image du titre
         static bool Attach()
@@ -215,7 +217,8 @@ namespace ScarlettLauncher
                 {
                     sb.Clear();
                     GetModuleBaseName(hp, mods[i], sb, sb.Capacity);
-                    if (string.Equals(sb.ToString(), Image, StringComparison.OrdinalIgnoreCase))
+                    if (sb.ToString().StartsWith("larp-image-", StringComparison.OrdinalIgnoreCase)) titleSeen = true;
+                    if (string.Equals(sb.ToString(), Image,StringComparison.OrdinalIgnoreCase))
                     {
                         h = hp; pid = p.Id; baseAddr = mods[i].ToInt64();
                         return true;

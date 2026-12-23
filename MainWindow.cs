@@ -707,7 +707,7 @@ public partial class MainWin : Window
     // Partie VODKA en cours : meme statut Discord que pour larp. On attend que le titre soit charge, car vodka.exe
     // tourne aussi pour ses taches de preparation. Marche aussi si VODKA a ete ouvert sans passer par Scarlett.
     bool vodkaShown;
-    int vodkaTicks;
+    int vodkaTicks, vodkaWait;
     void VodkaTick(bool larpRunning)
     {
         if (larpRunning) vodkaShown = false; // le statut est celui de larp
@@ -717,12 +717,15 @@ public partial class MainWin : Window
         // Scarlett revient a l'ecran, sans prendre la main sur ce que la personne fait.
         if (!inTray || game || Vodka.LauncherOpen) vodkaGone = 0;
         else if (++vodkaGone >= 5) { vodkaGone = 0; FromTray(false); }
+        if (!game) vodkaWait = 0;
         if (larpRunning) return;
         if (vodkaShown && !game) { vodkaShown = false; Presence.Stop(); }
         else if (!vodkaShown && game && cfg.DiscordStatus)
         {
             Live.Target = "vodka";
-            if (Live.Ready()) { vodkaShown = true; Presence.Start("", DateTime.Now); }
+            // Au bout d'une minute et demie, on affiche quand meme « En jeu » (processus illisible, par exemple
+            // si VODKA est lance en administrateur).
+            if (Live.Ready() || ++vodkaWait >= 30) { vodkaShown = true; Presence.Start("", DateTime.Now); }
         }
     }
 

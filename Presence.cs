@@ -18,6 +18,7 @@ namespace ScarlettLauncher
         public static string ClientId = "1579931701973614664";
         public static bool Available => ClientId != "";
 
+        public static string PipeName = "discord-ipc-";
         static NamedPipeClientStream pipe;
         static readonly object gate = new object();
 
@@ -32,41 +33,63 @@ namespace ScarlettLauncher
         public static void Start(string extraLine, DateTime start)
         {
             if (!Available) return;
-            extra = extraLine; since = start; Compose(out details, out state);
             Task.Run(() =>
             {
                 lock (gate)
                 {
-                    try
-                    {
-                        Close();
-                        for (int i = 0; i < 10 && pipe == null; i++)
-                        {
-                            var p = new NamedPipeClientStream(".", "discord-ipc-" + i, PipeDirection.InOut, PipeOptions.None);
-                            try { p.Connect(300); pipe = p; } catch { p.Dispose(); }
-                        }
-                        if (pipe == null) return;
-                        Send(0, new Dictionary<string, object> { ["v"] = 1, ["client_id"] = ClientId });
-                        LastReply = "ready: " + Read() + " | ";
-                        SendActivity();
-                        timer = new System.Threading.Timer(_ => Refresh(), null, 15000, 15000);
-                    }
-                    catch (Exception e) { LastReply = "erreur : " + e.Message; Close(); }
+                    Close();
+                    extra = extraLine; since = start; Compose(out details, out state);
+                    ticks = 0; silent = 0;
+                    Connect();
+                    timer = new System.Threading.Timer(_ => Refresh(), null, 5000, 5000);
                 }
             });
         }
 
-        // Toutes les 15 s : si la situation en jeu a change (pause, vehicule, arme), on met le statut a jour.
+        static void Connect()
+        {
+            try
+            {
+                // Liste des tubes ouverts, pour ne pas attendre sur ceux qui n'existent pas (null : liste illisible, on essaie tout).
+                HashSet<string> open = null;
+                try { open = new HashSet<string>(Directory.GetFiles(@"\\.\pipe\").Select(f => f.Substring(f.LastIndexOf('\\') + 1)), StringComparer.OrdinalIgnoreCase); } catch { }
+                for (int i = 0; i < 10 && pipe == null; i++)
+                {
+                    if (open != null && !open.Contains(PipeName + i)) continue;
+                    var p = new NamedPipeClientStream(".", PipeName + i, PipeDirection.InOut, PipeOptions.Asynchronous);
+                    try { p.Connect(300); pipe = p; } catch { p.Dispose(); }
+                }
+                if (pipe == null) { LastReply = "Discord pas trouve"; return; }
+                Send(0, new Dictionary<string, object> { ["v"] = 1, ["client_id"] = ClientId });
+                LastReply = Read();
+                // Discord en train de demarrer : il accepte la connexion sans repondre. On coupe et on reessaie.
+                if (!LastReply.Contains("READY")) { LastReply = "pas de reponse : " + LastReply; ClosePipe(); return; }
+                SendActivity();
+            }
+            catch (Exception e) { LastReply = "erreur : " + e.Message; ClosePipe(); }
+        }
+
+        // Toutes les 5 s tant que Discord n'est pas joint : nouvel essai (Discord ouvert ou relance pendant la partie).
+        // Ensuite toutes les 15 s : si la situation en jeu a change (pause, vehicule, arme), on met le statut a jour ;
+        // et chaque minute on le renvoie, pour voir si Discord a ete coupe ou l'a perdu.
+        static int ticks, silent;
         static void Refresh()
         {
-            Compose(out var d, out var st);
-            if (d == details && st == state) return;
-            lock (gate)
+            if (!System.Threading.Monitor.TryEnter(gate)) return; // le passage precedent n'a pas fini
+            try
             {
-                if (pipe == null) return;
+                if (timer == null) return; // partie finie
+                ticks++;
+                bool linked = pipe != null && pipe.IsConnected;
+                if (linked && ticks % 3 != 0) return;
+                Compose(out var d, out var st);
+                bool changed = d != details || st != state;
                 details = d; state = st;
-                try { SendActivity(); } catch { Close(); }
+                if (!linked) { ClosePipe(); Connect(); }
+                else if (changed || ticks % 12 == 0) try { SendActivity(); } catch { ClosePipe(); }
             }
+            catch { }
+            finally { System.Threading.Monitor.Exit(gate); }
         }
 
         static void Compose(out string d, out string st)
@@ -94,7 +117,10 @@ namespace ScarlettLauncher
                 ["args"] = new Dictionary<string, object> { ["pid"] = Process.GetCurrentProcess().Id, ["activity"] = activity },
                 ["nonce"] = Guid.NewGuid().ToString(),
             });
-            LastReply += "set: " + Read();
+            if (silent >= 3) return; // client qui n'accuse jamais reception : on lui parle sans attendre de reponse
+            LastReply = Read();
+            if (LastReply == "") { silent++; ClosePipe(); } // coupe ou muet : on se reconnecte au prochain passage
+            else silent = 0;
         }
 
         // Fermer la connexion efface le statut.
@@ -108,6 +134,11 @@ namespace ScarlettLauncher
         {
             try { timer?.Dispose(); } catch { }
             timer = null;
+            ClosePipe();
+        }
+
+        static void ClosePipe()
+        {
             try { pipe?.Dispose(); } catch { }
             pipe = null;
         }
