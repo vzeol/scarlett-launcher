@@ -1,4 +1,4 @@
-// Moteur VODKA (github.com/skuza-oss/vodka), conseille pour les cartes NVIDIA : un autre programme base sur larp,
+// Moteur VODKA (git.vodka.build/skuza/vodka), conseille pour les cartes NVIDIA : un autre programme base sur larp,
 // installe a part par son propre installeur, avec son propre launcher. Scarlett ne l'embarque pas : il ouvre le
 // launcher de VODKA et fait suivre la sauvegarde d'un moteur a l'autre.
 using System;
@@ -16,7 +16,7 @@ namespace ScarlettLauncher;
 
 public static class Vodka
 {
-    public const string Page = "https://github.com/skuza-oss/vodka/releases/latest";
+    public const string Page = "https://git.vodka.build/skuza/vodka/releases/latest";
 
     static string Local => Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
     static string Roaming => Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
@@ -65,7 +65,7 @@ public static class Vodka
 
     // ---- Installation en un clic : la derniere version publiee de VODKA-Setup.exe, verifiee avec SHA256SUMS.txt,
     // puis lancee en mode silencieux (/S, installeur NSIS : il s'installe dans %LOCALAPPDATA%\VODKA, sans droits admin).
-    const string Api = "https://api.github.com/repos/skuza-oss/vodka/releases/latest";
+    const string Api = "https://git.vodka.build/api/v1/repos/skuza/vodka/releases/latest";
 
     public static async Task InstallLatest(IProgress<(int pct, string msg)> prog)
     {
