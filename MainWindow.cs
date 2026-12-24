@@ -210,6 +210,8 @@ public partial class MainWin : Window
             <GradientStop Color='#FF4F8B' Offset='0'/><GradientStop Color='#FF9E3D' Offset='1'/></LinearGradientBrush></TextBlock.Foreground>
         </TextBlock>
         <StackPanel x:Name='ChoicePanel'/>
+        <Button x:Name='ChoiceBack' Style='{StaticResource Btn}' Content='←  Retour au menu'
+                HorizontalAlignment='Center' Margin='0,18,0,0' Padding='18,8'/>
       </StackPanel>
     </Grid>
 
@@ -414,6 +416,13 @@ public partial class MainWin : Window
         F<Button>("UpdDetailsBtn").Click += (s, e) => SetDetails(!detailsOpen);
         F<Button>("VerBtn").Click += (s, e) => ShowVersionMenu();
         F<Button>("EngBtn").Click += (s, e) => { if (!Running) ShowChoice(); };
+        F<Button>("ChoiceBack").Click += (s, e) =>
+        {
+            if (vodkaInstalling || selfBusy) return;
+            userChose = true;
+            Show("Home");
+            RefreshHome();
+        };
 
         cfg = Config.Load();
         gpuAdapters = GpuInfo.DetectAll();
@@ -788,6 +797,7 @@ public partial class MainWin : Window
         if (!installed || update)
         {
             vodkaInstalling = true;
+            F<Button>("ChoiceBack").IsEnabled = false;
             choiceBar.Visibility = Visibility.Visible;
             choiceNote.Foreground = new SolidColorBrush(Color.FromRgb(0xC9, 0xC2, 0xD6));
             try
@@ -796,7 +806,6 @@ public partial class MainWin : Window
             }
             catch (Exception ex)
             {
-                vodkaInstalling = false;
                 choiceBar.Visibility = Visibility.Collapsed;
                 choiceNote.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x6B));
                 if (update)
@@ -810,7 +819,11 @@ public partial class MainWin : Window
                 F<StackPanel>("ChoicePanel").Children.Add(page);
                 return;
             }
-            vodkaInstalling = false;
+            finally
+            {
+                vodkaInstalling = false;
+                F<Button>("ChoiceBack").IsEnabled = true;
+            }
         }
         try
         {
