@@ -14,10 +14,10 @@ namespace ScarlettLauncher;
 
 public static class Vodka
 {
-    public const string Version = "0.9.1";
+    public const string Version = "0.9.2";
     public const string ArchiveUrl = "https://dl.ashenone.fr/vodka/" + Version + "/vodka-win64.zip";
-    const string ArchiveSha256 = "ed700da6740db50f7c1a6357ecbeb20e63083008a63a781077a3cb09653d104d";
-    const int ArchiveSize = 26778254;
+    const string ArchiveSha256 = "8661734d7297ecf32f295c882f81f193d0ed5b208aa2a840608133d46a92fb3c";
+    const int ArchiveSize = 28463785;
 
     static string Local => Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
     static string Roaming => Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
@@ -68,11 +68,13 @@ public static class Vodka
 
     public static string TitleData => Path.Combine(Paths().data, "7952987A");
 
-    public static string VersionText()
+    public static string VersionText() => VersionText(Dir);
+
+    static string VersionText(string directory)
     {
         try
         {
-            var log = Path.Combine(Dir, "CHANGELOG.md");
+            var log = Path.Combine(directory, "CHANGELOG.md");
             if (File.Exists(log))
                 foreach (var l in File.ReadLines(log).Take(40))
                 {
@@ -84,17 +86,29 @@ public static class Vodka
         return "";
     }
 
-    public static async Task Install(IProgress<(int pct, string msg)> prog)
+    public static bool NeedsUpdate(string installed)
+    {
+        var number = installed.TrimStart('v');
+        var parts = number.Split('-');
+        if (!System.Version.TryParse(parts[0], out var current)) return false;
+        var target = System.Version.Parse(Version);
+        return current < target || (current == target && parts.Length > 1);
+    }
+
+    public static Task Install(IProgress<(int pct, string msg)> prog, string previousVersion) =>
+        InstallTo(Dir, prog, previousVersion);
+
+    internal static async Task InstallTo(string destination, IProgress<(int pct, string msg)> prog, string previousVersion)
     {
         prog.Report((0, $"Téléchargement de VODKA v{Version}…"));
         using var http = Release.Http();
         using var response = await http.GetAsync(ArchiveUrl, System.Net.Http.HttpCompletionOption.ResponseHeadersRead);
         response.EnsureSuccessStatusCode();
         using var stream = await response.Content.ReadAsStreamAsync();
-        await InstallArchive(stream, Dir, prog);
+        await InstallArchive(stream, destination, prog, previousVersion);
     }
 
-    internal static async Task InstallArchive(Stream stream, string destination, IProgress<(int pct, string msg)> prog)
+    internal static async Task InstallArchive(Stream stream, string destination, IProgress<(int pct, string msg)> prog, string previousVersion)
     {
         // La version est figee. On limite la taille et on verifie le ZIP avant toute extraction.
         using var zip = new MemoryStream(ArchiveSize);
@@ -132,6 +146,17 @@ public static class Vodka
                 if (!File.Exists(Path.Combine(stage, "vodka.exe")) || !File.Exists(Path.Combine(stage, "vodka-launcher.exe")))
                     throw new InvalidDataException("Le programme ou le lanceur de VODKA manque dans le ZIP.");
 
+                if (VersionText(stage) != "v" + Version)
+                    throw new InvalidDataException("La version de VODKA dans le ZIP est incorrecte.");
+
+                if (GameOpen || LauncherOpen)
+                    throw new IOException("Ferme VODKA et son lanceur avant de continuer.");
+                if (previousVersion != null)
+                {
+                    prog.Report((94, "Mise à jour de VODKA…"));
+                    UpdateFiles(stage, destination, previousVersion);
+                    return;
+                }
                 if (Directory.Exists(destination))
                 {
                     if (Directory.EnumerateFileSystemEntries(destination).Any())
@@ -145,7 +170,56 @@ public static class Vodka
                 try { if (Directory.Exists(stage)) Directory.Delete(stage, true); } catch { }
             }
         });
-        prog.Report((100, "VODKA est installé"));
+        prog.Report((100, previousVersion == null ? "VODKA est installé" : "VODKA est à jour"));
+    }
+
+    // Seuls les fichiers du ZIP sont geres ici. Les DLL, mods et donnees ajoutes restent en place.
+    static void UpdateFiles(string stage, string destination, string previousVersion)
+    {
+        if (!NeedsUpdate(previousVersion) || VersionText(destination) != previousVersion)
+            throw new IOException("La version installée de VODKA a changé. Réessaie.");
+
+        var backup = destination + ".sauvegarde-" + previousVersion + "-" + Path.GetRandomFileName();
+        var changed = new Stack<string>();
+        var files = Directory.EnumerateFiles(stage, "*", SearchOption.AllDirectories)
+            .Select(path => path.Substring(stage.Length + 1))
+            .OrderBy(name => name == "CHANGELOG.md"); // La version affichee change en dernier.
+        try
+        {
+            using var sha = SHA256.Create();
+            foreach (var name in files)
+            {
+                var source = Path.Combine(stage, name);
+                var target = Path.Combine(destination, name);
+                var old = Path.Combine(backup, name);
+                if (File.Exists(target))
+                {
+                    using (var original = File.OpenRead(target))
+                    using (var incoming = File.OpenRead(source))
+                        if (sha.ComputeHash(original).SequenceEqual(sha.ComputeHash(incoming))) continue;
+                    Directory.CreateDirectory(Path.GetDirectoryName(old));
+                    File.Replace(source, target, old);
+                }
+                else
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(target));
+                    File.Move(source, target);
+                }
+                changed.Push(name);
+            }
+        }
+        catch
+        {
+            // En cas d'echec, remettre les anciens fichiers dans l'ordre inverse.
+            foreach (var name in changed)
+            {
+                var target = Path.Combine(destination, name);
+                var old = Path.Combine(backup, name);
+                if (File.Exists(old)) File.Replace(old, target, null);
+                else File.Delete(target);
+            }
+            throw;
+        }
     }
 
     // ---- La sauvegarde suit le moteur : on copie la plus recente vers l'autre, l'ancienne est mise de cote avant.
