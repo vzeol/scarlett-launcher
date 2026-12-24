@@ -42,7 +42,7 @@ public partial class MainWin
             CaptionHeight = 40, ResizeBorderThickness = new Thickness(6),
             GlassFrameThickness = new Thickness(0), CornerRadius = new CornerRadius(0), UseAeroCaptionButtons = false,
         });
-        foreach (var n in new[] { "MinBtn", "MaxBtn", "CloseBtn" }) WindowChrome.SetIsHitTestVisibleInChrome(F<Button>(n), true);
+        foreach (var n in new[] { "MinBtn", "MaxBtn", "CloseBtn", "VodkaBack", "VodkaSeparate" }) WindowChrome.SetIsHitTestVisibleInChrome(F<Button>(n), true);
         MinWidth = 540; MinHeight = 600;
         var wa = SystemParameters.WorkArea;
         Width = Math.Min(cfg.WinW > 0 ? cfg.WinW : 780, wa.Width - 20);

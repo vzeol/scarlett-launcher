@@ -5,8 +5,8 @@ set FW=C:\Windows\Microsoft.NET\Framework64\v4.0.30319
 cd /d "%~dp0"
 set ICON=
 if exist scarlett.ico set ICON=-win32icon:scarlett.ico
-%CSC% -nologo -langversion:latest -target:winexe -optimize+ -out:"Scarlett Launcher.exe" %ICON% ^
+%CSC% -win32manifest:Scarlett.manifest -nologo -langversion:latest -target:winexe -optimize+ -out:"Scarlett Launcher.exe" %ICON% ^
  -r:%FW%\WPF\PresentationFramework.dll -r:%FW%\WPF\PresentationCore.dll -r:%FW%\WPF\WindowsBase.dll -r:%FW%\System.Xaml.dll ^
  -r:%FW%\System.Net.Http.dll -r:%FW%\System.IO.Compression.dll -r:%FW%\System.IO.Compression.FileSystem.dll ^
  -r:%FW%\System.Web.Extensions.dll -r:%FW%\System.Drawing.dll -r:%FW%\System.Windows.Forms.dll -r:%FW%\System.Core.dll ^
- -r:%FW%\Microsoft.VisualBasic.dll -r:%FW%\System.Management.dll -resource:larp-options-modele.ini,larp-options-modele.ini Core.cs MainWindow.cs Features.cs Presence.cs Live.cs LarpCrash.cs Troubleshooting.cs Presets.cs Vodka.cs
+ -r:%FW%\Microsoft.VisualBasic.dll -r:%FW%\System.Management.dll -resource:larp-options-modele.ini,larp-options-modele.ini Core.cs MainWindow.cs Features.cs Presence.cs Live.cs LarpCrash.cs Troubleshooting.cs Presets.cs Vodka.cs VodkaHost.cs

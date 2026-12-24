@@ -164,6 +164,10 @@ public partial class MainWin : Window
         <Image x:Name='TitleIcon' Width='18' Height='18' Margin='0,0,8,0'/>
         <TextBlock Text='Scarlett Launcher' Foreground='#9A93A8' FontSize='13'/>
       </StackPanel>
+      <StackPanel x:Name='VodkaNav' Orientation='Horizontal' HorizontalAlignment='Center' VerticalAlignment='Center' Visibility='Collapsed'>
+        <Button x:Name='VodkaBack' Style='{StaticResource Btn}' Content='←  Retour au menu' Padding='12,5'/>
+        <Button x:Name='VodkaSeparate' Style='{StaticResource Link}' Content='Ouvrir séparément' Margin='20,0,0,0'/>
+      </StackPanel>
       <StackPanel Orientation='Horizontal' HorizontalAlignment='Right'>
         <Button x:Name='MinBtn' Style='{StaticResource Link}' Width='44' FontSize='15' Content='–'/>
         <Button x:Name='MaxBtn' Style='{StaticResource Link}' Width='44' FontSize='13' Content='☐'/>
@@ -214,6 +218,8 @@ public partial class MainWin : Window
                 HorizontalAlignment='Center' Margin='0,18,0,0' Padding='18,8'/>
       </StackPanel>
     </Grid>
+
+    <Border x:Name='VodkaPage' Grid.Row='1' Visibility='Collapsed'/>
 
     <!-- Mise a jour -->
     <Grid x:Name='Upd' Grid.Row='1' Margin='28,14,28,20' Visibility='Collapsed'>
@@ -418,11 +424,15 @@ public partial class MainWin : Window
         F<Button>("EngBtn").Click += (s, e) => { if (!Running) ShowChoice(); };
         F<Button>("ChoiceBack").Click += (s, e) =>
         {
-            if (vodkaInstalling || selfBusy) return;
+            if (vodkaInstalling || selfBusy || vodkaOpening) return;
             userChose = true;
             Show("Home");
             RefreshHome();
         };
+
+        F<Button>("VodkaBack").Click += (s, e) => { Show("Home"); RefreshHome(); };
+        F<Button>("VodkaSeparate").Click += (s, e) => { LeaveVodka(); ToTray(); };
+        Closing += (s, e) => ReleaseVodkaWindow();
 
         cfg = Config.Load();
         gpuAdapters = GpuInfo.DetectAll();
@@ -545,7 +555,14 @@ public partial class MainWin : Window
 
     void Show(string page)
     {
-        foreach (var p in new[] { "Home", "Choice", "Upd", "Set", "Journal", "Setup" }) F<FrameworkElement>(p).Visibility = p == page ? Visibility.Visible : Visibility.Collapsed;
+        var embedding = page == "VodkaPage";
+        F<StackPanel>("VodkaNav").Visibility = embedding ? Visibility.Visible : Visibility.Collapsed;
+        if (vodkaHost != null)
+        {
+            MinWidth = embedding ? 820 : menuMinWidth;
+            MinHeight = embedding ? 600 : menuMinHeight;
+        }
+        foreach (var p in new[] { "Home", "Choice", "Upd", "Set", "Journal", "Setup", "VodkaPage" }) F<FrameworkElement>(p).Visibility = p == page ? Visibility.Visible : Visibility.Collapsed;
     }
 
     // ---------------- Accueil
@@ -615,6 +632,25 @@ public partial class MainWin : Window
         bool r = Running;
         if (r || r != wasRunning) RefreshPlay();
         if (r != wasRunning) { OnRunningChanged(r); wasRunning = r; RefreshSettings(); RebuildGame(); RebuildKeys(); Freeze(r); }
+        if (vodkaHost != null)
+        {
+            if (!vodkaHost.Attached)
+            {
+                bool wasVisible = F<Border>("VodkaPage").IsVisible;
+                ReleaseVodkaWindow();
+                if (wasVisible) ShowChoice();
+            }
+            else if (F<Border>("VodkaPage").IsVisible && vodkaHost.Minimized)
+            {
+                WindowState = WindowState.Minimized;
+                vodkaHost.Restore();
+            }
+            else if (F<Border>("VodkaPage").IsVisible && vodkaHost.Maximized)
+            {
+                vodkaHost.Restore();
+                WindowState = WindowState.Maximized;
+            }
+        }
         VodkaTick(r);
         if (F<FrameworkElement>("Journal").Visibility == Visibility.Visible && r) RefreshJournal(false);
         if (!r) _ = CollectCrash();
@@ -702,7 +738,7 @@ public partial class MainWin : Window
 
     void ChooseLarp(bool remember)
     {
-        if (vodkaInstalling) return;
+        if (vodkaInstalling || vodkaOpening) return;
         userChose = true;
         cfg.Engine = remember ? "larp" : "ask"; cfg.Save();
         if (NeedsSetup) { Show("Setup"); RefreshSetup(); return; }
@@ -777,16 +813,68 @@ public partial class MainWin : Window
         if (activate) Activate();
     }
 
-    bool vodkaInstalling, userChose;
+    VodkaHost vodkaHost;
+    double menuMinWidth, menuMinHeight;
+    bool vodkaInstalling, userChose, vodkaOpening;
+
+    async Task EmbedVodka(Process process)
+    {
+        // La fenetre Tauri est d'abord masquee. Ne rattacher que celle du processus lance ici.
+        for (int attempt = 0; attempt < 50; attempt++)
+        {
+            if (process.HasExited || !IsVisible || !F<Grid>("Choice").IsVisible) return;
+            var hwnd = VodkaHost.FindWindow(process.Id);
+            if (hwnd == IntPtr.Zero)
+            {
+                await Task.Delay(200);
+                continue;
+            }
+
+            menuMinWidth = MinWidth;
+            menuMinHeight = MinHeight;
+            vodkaHost = new VodkaHost();
+            F<Border>("VodkaPage").Child = vodkaHost;
+            Show("VodkaPage");
+            UpdateLayout();
+            if (vodkaHost.Attach(hwnd, process.Id)) return;
+            LeaveVodka();
+            break;
+        }
+        // Un autre niveau de privileges ou un DPI incompatible laisse VODKA autonome.
+        if (Vodka.LauncherVisible && !inTray) ToTray();
+    }
+
+    void ReleaseVodkaWindow()
+    {
+        if (vodkaHost == null) return;
+        vodkaHost.Detach();
+        F<Border>("VodkaPage").Child = null;
+        vodkaHost.Dispose();
+        vodkaHost = null;
+        MinWidth = menuMinWidth;
+        MinHeight = menuMinHeight;
+    }
+
+    void LeaveVodka()
+    {
+        ReleaseVodkaWindow();
+        ShowChoice();
+    }
+
     async void OpenVodka(bool remember, bool byUser = true)
     {
-        if (vodkaInstalling) return;
+        if (vodkaInstalling || vodkaOpening) return;
         if (byUser) userChose = true;
         // Le launcher est en train de se mettre a jour (il va se fermer et se rouvrir) : on attend.
         if (selfBusy) { choiceNote.Text = "Le launcher se met à jour, il va se rouvrir : réessaie dans un instant."; return; }
         // Scarlett rouvert pendant une partie larp : pas de deuxieme jeu en meme temps.
         if (Ops.Larps().Length > 0) { choiceNote.Text = "Le jeu tourne déjà avec larp : ferme-le avant d'ouvrir VODKA."; return; }
         cfg.Engine = remember ? "vodka" : "ask"; cfg.Save();
+        if (vodkaHost?.Attached == true)
+        {
+            Show("VodkaPage");
+            return;
+        }
         if (Vodka.GameOpen) { choiceNote.Text = "Le jeu tourne déjà avec VODKA."; return; }
         var installed = Vodka.Installed;
         var previousVersion = installed ? Vodka.VersionText() : null;
@@ -839,19 +927,29 @@ public partial class MainWin : Window
             var ini = Path.Combine(td, "settings.ini");
             if (cur != null && !File.Exists(ini) && File.Exists(cur.SettingsIni)) File.Copy(cur.SettingsIni, ini);
             bool already = Vodka.LauncherOpen;
-            if (!already) Process.Start(new ProcessStartInfo(Vodka.LauncherExe) { UseShellExecute = true, WorkingDirectory = Vodka.Dir });
+            using var process = already ? null : Process.Start(new ProcessStartInfo(Vodka.LauncherExe) { UseShellExecute = true, WorkingDirectory = Vodka.Dir });
             cfg.LastEngine = "vodka"; cfg.Save();
             // Scarlett reste ouvert, comme avec larp : il affiche le statut Discord pendant la partie (VodkaTick).
             // La sauvegarde reviendra vers larp au prochain "Jouer" ici.
             choiceBar.Visibility = Visibility.Collapsed;
             choiceNote.Foreground = new SolidColorBrush(Color.FromRgb(0xC9, 0xC2, 0xD6));
-            choiceNote.Text = (already ? "VODKA est déjà ouvert : lance ta partie depuis sa fenêtre." : "VODKA est ouvert : lance ta partie depuis sa fenêtre.")
+            choiceNote.Text = (already ? "VODKA est déjà ouvert : lance ta partie depuis sa fenêtre." : "Ouverture de VODKA…")
                 + (cfg.DiscordStatus ? "\nLaisse Scarlett ouvert pour garder ton statut Discord." : "");
-            // Scarlett se range tout seul des que la fenetre de VODKA est la : une seule fenetre a l'ecran.
-            for (int i = 0; i < 20 && !Vodka.LauncherVisible; i++) await Task.Delay(500);
-            if (Vodka.LauncherVisible && !inTray) ToTray();
+            vodkaOpening = true;
+            F<Button>("ChoiceBack").IsEnabled = false;
+            if (process != null) await EmbedVodka(process);
+            else if (Vodka.LauncherVisible && !inTray) ToTray();
         }
-        catch (Exception ex) { choiceNote.Text = "VODKA n'a pas pu s'ouvrir : " + ex.Message; }
+        catch (Exception ex)
+        {
+            if (vodkaHost != null) LeaveVodka();
+            choiceNote.Text = "VODKA n'a pas pu s'ouvrir : " + ex.Message;
+        }
+        finally
+        {
+            vodkaOpening = false;
+            F<Button>("ChoiceBack").IsEnabled = true;
+        }
     }
 
     TextBlock choiceNote;
