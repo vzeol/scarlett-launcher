@@ -43,10 +43,13 @@ public partial class MainWin
             GlassFrameThickness = new Thickness(0), CornerRadius = new CornerRadius(0), UseAeroCaptionButtons = false,
         });
         foreach (var n in new[] { "MinBtn", "MaxBtn", "CloseBtn", "VodkaBack", "VodkaSeparate" }) WindowChrome.SetIsHitTestVisibleInChrome(F<Button>(n), true);
-        MinWidth = 540; MinHeight = 600;
-        var wa = SystemParameters.WorkArea;
-        Width = Math.Min(cfg.WinW > 0 ? cfg.WinW : 780, wa.Width - 20);
-        Height = Math.Min(cfg.WinH > 0 ? cfg.WinH : 900, wa.Height - 20);
+        MinWidth = FitWidth(540); MinHeight = FitHeight(600);
+        Width = FitWidth(cfg.WinW > 0 ? cfg.WinW : 780);
+        Height = FitHeight(cfg.WinH > 0 ? cfg.WinH : 900);
+        if (Program.Capturing) ShowInTaskbar = false; // pas de fermeture par erreur depuis la barre des taches
+#if TEST
+        WindowStartupLocation = WindowStartupLocation.Manual; Left = -6000; ShowActivated = false; ShowInTaskbar = false;
+#endif
         if (cfg.WinMax) WindowState = WindowState.Maximized;
         F<Button>("MaxBtn").Click += (s, e) => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
         StateChanged += (s, e) =>
@@ -72,6 +75,10 @@ public partial class MainWin
     {
         var p = F<StackPanel>("SetupPanel");
         p.Children.Clear();
+        var back = new Button { Content = "← Retour", Style = (Style)root.FindResource("Link"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 14) };
+        System.Windows.Automation.AutomationProperties.SetAutomationId(back, "SetupBack");
+        back.Click += (s, e) => Back();
+        p.Children.Add(back);
         p.Children.Add(new TextBlock { Text = "Bienvenue", FontSize = 30, FontWeight = FontWeights.Bold });
         p.Children.Add(new TextBlock { Text = "Quelques étapes et tu peux jouer. Tout se change plus tard dans les réglages.", Foreground = MutedBrush, FontSize = 13, Margin = new Thickness(0, 4, 0, 18) });
 
@@ -84,7 +91,7 @@ public partial class MainWin
             : $"{gpu.Name} : carte non prise en charge officiellement. Tu peux forcer AMD ou NVIDIA dans les réglages.", gpuOk, null, null);
 
         Step(p, 3, "larp, le moteur qui fait tourner le jeu", cur != null ? $"Installé : {cur.Label}" : "Pas encore installé. Le launcher télécharge la bonne version pour ta carte.",
-            cur != null, cur != null ? null : "Installer larp", async () => { cameFromSetup = true; Show("Upd"); await CheckUpdates(); });
+            cur != null, cur != null ? null : "Installer larp", async () => { Open(Page.Upd); await CheckUpdates(); });
 
         bool presetOk = new[] { "bas", "moyen", "eleve", "ultra" }.Contains(cfg.Preset);
         var card = StepCard(p, 4, "Qualité graphique", $"Le préréglage marqué « conseillé » est adapté à ton PC ({PcProfile.RecommendReason(gpu, cpu, Pc)}). Tu pourras affiner plus tard.", presetOk);
@@ -100,12 +107,12 @@ public partial class MainWin
         Step(p, 5, "Raccourci sur le bureau", HasShortcut ? "Le launcher s'ouvre depuis ton bureau." : "Pour ouvrir le launcher sans aller le chercher dans ses dossiers.",
             HasShortcut, HasShortcut ? null : "Créer le raccourci", () => { SetShortcut(true); RefreshSetup(); });
 
-        var go = new Button { Content = "Terminer : aller à l'accueil  →", Style = (Style)root.FindResource("Btn"), Foreground = Brushes.White, Padding = new Thickness(26, 12, 26, 12), FontSize = 15, Margin = new Thickness(0, 22, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, IsEnabled = gameErr == null && cur != null };
+        var go = new Button { Content = "Terminer : ouvrir larp  →", Style = (Style)root.FindResource("Btn"), Foreground = Brushes.White, Padding = new Thickness(26, 12, 26, 12), FontSize = 15, Margin = new Thickness(0, 22, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, IsEnabled = gameErr == null && cur != null };
         go.Background = new SolidColorBrush(Color.FromRgb(0xFF, 0x4F, 0x8B));
-        go.Click += (s, e) => { Show("Home"); RefreshAll(); };
+        go.Click += (s, e) => { Show(Page.Larp); RefreshAll(); };
         p.Children.Add(go);
         var skip = new Button { Content = "Passer", Style = (Style)root.FindResource("Link"), Margin = new Thickness(0, 12, 0, 0), HorizontalAlignment = HorizontalAlignment.Left };
-        skip.Click += (s, e) => { Show("Home"); RefreshAll(); };
+        skip.Click += (s, e) => { Show(Page.Larp); RefreshAll(); };
         p.Children.Add(skip);
     }
 
@@ -155,13 +162,12 @@ public partial class MainWin
             filter.Content = journalErrorsOnly ? "Tout afficher" : "Erreurs seulement";
             RefreshJournal(true);
         }, w);
-        F<Button>("JrnBack").Click += (s, e) => Show("Home");
     }
 
     void RefreshJournal(bool force)
     {
         var sub = F<TextBlock>("JrnSub");
-        if (cur == null) { sub.Text = "Aucune version de larp."; F<TextBlock>("JrnText").Text = ""; return; }
+        if (cur == null) { sub.Text = "Aucune version de larp installée : pas encore de journal. VODKA a les siens dans sa propre fenêtre."; F<TextBlock>("JrnText").Text = ""; return; }
         var err = Path.Combine(cur.LogsDir, "play.log.err");
         var main = Path.Combine(cur.LogsDir, "play.log");
         var file = File.Exists(err) && (!File.Exists(main) || File.GetLastWriteTime(err) >= File.GetLastWriteTime(main)) ? err : main;
@@ -193,8 +199,8 @@ public partial class MainWin
 
     async Task MakeReport()
     {
-        if (cur == null) return;
         var st = F<TextBlock>("JrnStatus");
+        if (cur == null) { st.Text = "Installe d'abord une version de larp."; return; }
         st.Text = "Création du rapport…";
         var install = cur;
         var before = DateTime.Now.AddSeconds(-2);
@@ -853,14 +859,17 @@ public partial class MainWin
         Section("OUTILS");
         var t = new WrapPanel();
         panel.Children.Add(t);
-        SmallBtn("Relancer l'assistant de configuration", () => { Show("Setup"); RefreshSetup(); }, t);
+        SmallBtn("Relancer l'assistant de configuration", () => Open(Page.Setup), t);
         nvBtn = SmallBtn("Corriger les crashs « Device Lost » (NVIDIA)", async () => await SetShaderHeap(ShaderHeapMb), t);
-        Row("shortcut", "Raccourci sur le bureau", "Pour ouvrir le launcher sans aller le chercher. Suit le launcher si tu déplaces son dossier", v => { if (!SetShortcut(v)) RefreshExtras(); });
         Row("testver", "Me proposer aussi les versions bêta de larp", "Plus récentes mais parfois des bugs. Sinon seules les versions stables sont proposées. Toutes restent au choix dans la liste des versions", v => { cfg.TestVersions = v; cfg.Save(); _ = CheckUpdates(); });
+        Row("autorepair", "Proposer une solution quand le jeu plante", "Si la cause est connue, le launcher l’explique et propose la solution du guide de larp. Rien ne change sans ton accord", v => { cfg.AutoCrashRepair = v; cfg.Save(); });
+
+        // Onglet Scarlett (les deux moteurs)
+        Target = scarlettPanel;
+        Row("autoupd", "Installer tout seul les mises à jour du launcher", "Au démarrage, jamais pendant une partie", v => { cfg.AutoUpdateLauncher = v; cfg.Save(); });
+        Row("shortcut", "Raccourci sur le bureau", "Pour ouvrir le launcher sans aller le chercher. Suit le launcher si tu déplaces son dossier", v => { if (!SetShortcut(v)) RefreshExtras(); });
         if (Presence.Available)
             Row("discord", "Afficher « Joue à Scarlett » sur Discord", "Pendant une partie, avec larp ou VODKA. Laisse Scarlett ouvert. Marche avec l'appli Discord (ou Serein) ouverte sur ce PC", v => { cfg.DiscordStatus = v; cfg.Save(); });
-        Row("autorepair", "Proposer une solution quand le jeu plante", "Si la cause est connue, le launcher l’explique et propose la solution du guide de larp. Rien ne change sans ton accord", v => { cfg.AutoCrashRepair = v; cfg.Save(); });
-        Row("autoupd", "Installer tout seul les mises à jour du launcher", "Au démarrage, jamais pendant une partie", v => { cfg.AutoUpdateLauncher = v; cfg.Save(); });
     }
 
     Button nvBtn;
@@ -981,6 +990,7 @@ public partial class MainWin
     // Si le dossier du launcher a ete deplace, le raccourci existant est repointe vers le nouvel emplacement.
     static void FixShortcut()
     {
+#if !TEST
         try
         {
             if (Program.Capturing || !HasShortcut) return;
@@ -989,6 +999,7 @@ public partial class MainWin
             if (!string.Equals(target, SelfUpdate.ExePath, StringComparison.OrdinalIgnoreCase) && !File.Exists(target)) WriteShortcut();
         }
         catch { }
+#endif
     }
 
     bool SetShortcut(bool on)
@@ -1098,7 +1109,7 @@ public partial class MainWin
     // Une seule fois, au lancement : nouvelle version du launcher, puis de larp. Jamais de recherche en fond.
     async Task StartupNotices()
     {
-        if (Program.Capturing || Running || busy) return;
+        if (Program.Capturing || Running || busy || MenuLocked) return;
         if (SelfUpdate.IsNewer(selfInfo) && !selfBusy && cfg.IgnoredSelf != selfInfo.Tag)
         {
             var r = Ask("Nouvelle version du launcher", $"La version {selfInfo.Tag} est disponible (tu as la v{V(SelfUpdate.Current)}).\n\nCe qui change :\n{SelfNotes()}\n\nÇa prend quelques secondes : le launcher se ferme et se rouvre tout seul.",
@@ -1107,11 +1118,11 @@ public partial class MainWin
             if (r == 2) { cfg.IgnoredSelf = selfInfo.Tag; cfg.Save(); }
         }
         // larp : seulement si une version est deja installee (sinon l'assistant s'en occupe).
-        if (latest != null && cur != null && InstalledLatest == null && latest.NewerThan(cur.Tag) && cfg.IgnoredLarp != latest.Tag && F<FrameworkElement>("Setup").Visibility != Visibility.Visible)
+        if (latest != null && cur != null && InstalledLatest == null && latest.NewerThan(cur.Tag) && cfg.IgnoredLarp != latest.Tag && nav.Current != Page.Setup)
         {
             var r = Ask("Nouvelle version de larp", $"larp {latest.Tag} ({(latest.Stable ? "version stable" : "version bêta")}) est disponible pour ta carte {(Vendor == "amd" ? "AMD" : Vendor == "intel" ? "Intel Arc" : "NVIDIA")}.\nTu utilises : {cur.Label}.\n\nElle s'installe à côté : ta version actuelle, tes réglages et tes saves sont gardés, tu peux revenir en arrière.",
                 "Voir la nouvelle version", "Plus tard", "Ignorer cette version");
-            if (r == 0) { cameFromSetup = false; shown = latest; FillUpdatePage(); Show("Upd"); }
+            if (r == 0) { shown = latest; Open(Page.Upd); }
             if (r == 2) { cfg.IgnoredLarp = latest.Tag; cfg.Save(); RefreshUpdPill(); }
         }
     }
@@ -1202,7 +1213,7 @@ public partial class MainWin
         verBtn.Click += (s, e) => { if ((DateTime.Now - verClosedAt).TotalMilliseconds > 250) verPop.IsOpen = true; };
         row.Children.Add(verBtn);
         row.Children.Add(verPop);
-        head.Children.Insert(1, row);
+        head.Children.Insert(0, row);
     }
 
     void RefreshVersionPicker()

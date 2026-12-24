@@ -104,11 +104,10 @@ public partial class MainWin
         repairStatus.TextWrapping = TextWrapping.Wrap;
         var reports = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
         hardwarePanel.Children.Add(reports);
-        SmallBtn("Ouvrir le journal", () => { Show("Journal"); RefreshJournal(true); }, reports);
+        SmallBtn("Ouvrir le journal", () => Open(Page.Journal), reports);
         crashReport = SmallBtn("Créer un rapport ZIP", async () =>
         {
-            Show("Journal");
-            RefreshJournal(true);
+            Open(Page.Journal);
             await MakeReport();
         }, reports);
         SmallBtn("Guide officiel de larp", () => OpenShell(LarpGuide), reports);
@@ -215,10 +214,10 @@ public partial class MainWin
         hardwareStatus.Text = "Réglage enregistré pour le prochain lancement.";
     }
 
-    void OpenTroubleshooting()
+    public void OpenTroubleshooting()
     {
-        Show("Set");
-        ShowTab("hardware");
+        Open(Page.Set);
+        ShowTab(Tab.Hardware);
         ShowCrashDiagnosis();
         UpdateLayout();
         crashTopic.BringIntoView();
@@ -260,7 +259,7 @@ public partial class MainWin
     {
         var install = cur;
         if (install == null) return;
-        if (askOpen) { pendingProposal = crash; return; } // une autre fenetre est ouverte : on propose juste apres
+        if (askOpen || MenuLocked) { pendingProposal = crash; return; } // autre fenetre ouverte, ou VODKA en train de s'ouvrir : juste apres
         if (!triedRepairs.Add(install.Dir + "|" + (IsDeviceCrash(crash.Kind) ? "device" : crash.Kind.ToString()))) return;
         var (text, apply) = CrashFixPlan(crash, install, gpu, Vendor);
         // Cause inconnue et rien a proposer (ou jeu ferme de force) : la ligne de l'accueil suffit, pas de fenetre.

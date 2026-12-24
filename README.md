@@ -2,15 +2,17 @@
 
 Petit launcher Windows pour lancer un jeu moderne en monde ouvert (build Xbox Series « Scarlett ») sur PC avec [larp](https://github.com/larpcity/larp), la couche de compatibilité qui fait tourner le jeu.
 
-Une seule fenêtre : **Jouer**, **mises à jour** de larp, **réglages**. Aucun fichier du jeu n'est inclus : il faut sa propre copie.
+Un accueil commun aux deux moteurs, **larp** (cartes AMD) et **VODKA** (cartes NVIDIA) : Scarlett conseille le bon pour ton PC, l'installe et le met à jour. Aucun fichier du jeu n'est inclus : il faut sa propre copie.
 
 ![icône](scarlett.ico)
 
 ## Ce qu'il fait
 
-- **Jouer / Fermer le jeu**, avec l'état en direct (préparation des shaders, manette détectée).
+- **Accueil commun** : une carte par moteur (version, mise à jour, partie en cours), le matériel du PC comparé à la configuration conseillée, le choix du moteur retenu si on veut (Maj au démarrage pour revenir à l'accueil).
+- **VODKA dans la fenêtre de Scarlett** : « Retour au menu » le laisse ouvert, sa carte ramène à la même session. « Ouvrir séparément » lui rend sa propre fenêtre.
+- **Jouer / Fermer le jeu** avec larp, avec l'état en direct (préparation des shaders, manette détectée).
 - **Carte graphique détectée** (AMD / NVIDIA) : la bonne version de larp est prise sur les releases officielles.
-- **VODKA pour NVIDIA** : Scarlett installe la [version 0.9.2](https://dl.ashenone.fr/vodka/0.9.2/vodka-win64.zip) ou propose de mettre à jour une version antérieure à son ouverture. Il vérifie le SHA-256 du ZIP et sauvegarde les fichiers remplacés à côté du dossier VODKA. Les [sources de VODKA 0.9.2](https://dl.ashenone.fr/vodka/0.9.2/vodka-v0.9.2-source.tar.gz) sont disponibles sous GPLv3.
+- **VODKA pour NVIDIA** : Scarlett installe la [version 0.9.2](https://dl.ashenone.fr/vodka/0.9.2/vodka-win64.zip) ou propose de remplacer une version antérieure à son ouverture (0.9.2 est la dernière : VODKA n'est plus développé). Il vérifie le SHA-256 du ZIP, garde les fichiers remplacés à côté du dossier VODKA, les remet en place si ça échoue, et répare un dossier abîmé sans toucher aux mods. Les [sources de VODKA 0.9.2](https://dl.ashenone.fr/vodka/0.9.2/vodka-v0.9.2-source.tar.gz) sont disponibles sous GPLv3.
 - **Mises à jour à côté** : chaque version de larp s'installe dans son propre dossier (empreinte SHA-256 vérifiée), avec les saves, les réglages et le chemin du jeu reportés. On revient à une version précédente en un clic.
 - **Préréglages** Bas / Moyen / Élevé / Ultra / Personnalisé, construits uniquement sur les réglages testés par larp.
 - **Tous les réglages du menu F10** de larp (image, fluidité, rendu, affichage), lus depuis les descriptions que larp écrit lui-même : les nouvelles options apparaissent toutes seules. Les réglages non testés ne sont pas proposés.
@@ -35,7 +37,41 @@ build.cmd
 
 Produit `Scarlett Launcher.exe`, un seul fichier. `make-icon.ps1` redessine `scarlett.ico`.
 
-Vérifier l'interface sans l'afficher : `"Scarlett Launcher.exe" --capture <dossier>` enregistre chaque page en PNG.
+Vérifier l'interface sans l'afficher : `"Scarlett Launcher.exe" --capture <dossier>` enregistre chaque page en PNG, plus l'accueil et la page larp dans plusieurs tailles de fenêtre (`Home-780x700-150.png` = fenêtre de 780 × 700, Windows à 150 %).
+
+## Tester
+
+```
+powershell -ExecutionPolicy Bypass -File tests\run-tests.ps1
+```
+
+Compile et joue tous les tests, en quelques minutes. Le détail est dans [tests/README.md](tests/README.md). VODKA, larp et le jeu y sont simulés : avant de publier, il reste à essayer les vrais à la main.
+
+Compilé avec `-define:TEST`, le launcher s'ouvre hors écran et ne voit que les faux moteurs du dossier `SCARLETT_TEST_HOME`. `SCARLETT_TEST_GPU` (`amd` ou `nvidia`) et `SCARLETT_TEST_SHIFT=1` simulent la carte et la touche Maj. Rien de tout ça n'existe dans la version normale.
+
+## Carte du projet
+
+| Fichier | Rôle |
+|---|---|
+| `Navigation.cs` | Règles sans fenêtre : pages, chemin de retour, état de chaque moteur |
+| `Menu.cs` | Accueil commun, cartes des moteurs, passage d'une page à l'autre |
+| `MainWindow.cs` | Démarrage, mise en page, page larp, versions, réglages, ouverture de VODKA |
+| `Features.cs` | Assistant, journal, touches, sauvegardes, stockage, raccourci |
+| `Presets.cs` | Préréglages, configuration conseillée, préparation des shaders |
+| `Troubleshooting.cs`, `LarpCrash.cs` | Diagnostic des arrêts et correctifs |
+| `Core.cs` | Configuration, matériel, installation et lancement de larp, mise à jour du launcher |
+| `Vodka.cs`, `VodkaHost.cs` | Installation de VODKA et copie des sauvegardes ; sa fenêtre dans celle de Scarlett |
+| `Live.cs`, `Presence.cs` | Statut Discord |
+| `tests/` | Règles, installation de VODKA, fenêtre intégrée et parcours complets |
+
+Raisons des choix principaux :
+
+- Trois pages principales (accueil, larp, VODKA). Les autres s'ouvrent par-dessus et « Retour » ramène à la page d'où elles viennent, sans jamais tourner en rond.
+- Ce qui vaut pour les deux moteurs (carte graphique, mise à jour, raccourci, Discord) est dans l'onglet **Scarlett** des réglages, accessible même sans larp.
+- Pendant que VODKA s'installe ou s'ouvre, l'accueil est verrouillé : sa fenêtre doit arriver sur une page connue.
+- La fenêtre de VODKA est vraiment placée dans celle de Scarlett (`SetParent`). Fermer Scarlett, ou un plantage, la lui rend. Si Scarlett est tué de force, Windows la détruit avec lui : c'est la limite de cette méthode, « Ouvrir séparément » l'évite.
+- VODKA peut réécrire le style de sa fenêtre, la déplacer ou se figer : `VodkaHost.Check` la remet en place chaque seconde, et vérifie que VODKA répond avant tout appel qui l'attendrait.
+- `TargetFramework` 4.8 est écrit dans `Core.cs` : sans lui, WPF ne suit pas l'échelle de chaque écran et laisse les pages cachées visibles aux lecteurs d'écran.
 
 ## Publier une version
 

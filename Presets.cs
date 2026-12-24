@@ -324,6 +324,8 @@ public partial class MainWin
     }
 
     // ---- Config requise sur l'accueil : minimum, conseille, et le PC de la personne en couleur.
+    string ShortCpuName => Regex.Replace(cpu?.Name ?? "", @"\((R|TM)\)|^AMD\s+|^Intel\s+|\s+\d+-Core Processor|\s+with Radeon.*|\s+CPU\s*@.*|\s+Processor", "", RegexOptions.IgnoreCase).Trim();
+
     void BuildSpecCard()
     {
         var card = F<Border>("SpecCard");
@@ -336,7 +338,7 @@ public partial class MainWin
             0 => new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x6B)),
             _ => muted,
         };
-        string cpuName = Regex.Replace(cpu?.Name ?? "", @"\((R|TM)\)|^AMD\s+|^Intel\s+|\s+\d+-Core Processor|\s+with Radeon.*|\s+CPU\s*@.*|\s+Processor", "", RegexOptions.IgnoreCase).Trim();
+        string cpuName = ShortCpuName;
         double vram = Math.Round(gpu?.VramGb ?? 0);
         string gpuName = Regex.Replace(gpu?.Name ?? "", @"^(AMD|NVIDIA|Intel\(R\))\s+|\(R\)|\(TM\)", "").Trim();
         var rows = new (string label, string min, string rec, string mine, int level)[]
@@ -348,7 +350,7 @@ public partial class MainWin
             ("RAM", "16 Go", "32 Go", Pc.RamGb > 0 ? $"{Math.Round(Pc.RamGb)} Go" : "inconnue", PcProfile.RamLevel(Pc.RamGb)),
         };
         var g = new Grid();
-        foreach (var w in new[] { GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto })
+        foreach (var w in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), new GridLength(1, GridUnitType.Star), new GridLength(1, GridUnitType.Star) }) // se resserre dans une petite fenetre
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
         void Cell(string text, int row, int col, Brush fg, bool bold = false, double size = 12)
         {
@@ -358,8 +360,8 @@ public partial class MainWin
         }
         g.RowDefinitions.Add(new RowDefinition());
         Cell("Pour jouer", 0, 0, Brushes.White, true, 13);
-        Cell("Minimum (~25 i/s)", 0, 1, muted, true);
-        Cell("Conseillé (~30 i/s)", 0, 2, muted, true);
+        Cell("Minimum (~25\u00A0i/\u2060s)", 0, 1, muted, true);
+        Cell("Conseillé (~30\u00A0i/\u2060s)", 0, 2, muted, true);
         Cell("Ton PC", 0, 3, muted, true);
         int worst = 2;
         for (int i = 0; i < rows.Length; i++)

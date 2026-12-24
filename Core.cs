@@ -19,6 +19,8 @@ using Microsoft.Win32;
 [assembly: System.Reflection.AssemblyProduct("Scarlett Launcher")]
 [assembly: System.Reflection.AssemblyVersion(ScarlettLauncher.SelfUpdate.VersionText)]
 [assembly: System.Reflection.AssemblyFileVersion(ScarlettLauncher.SelfUpdate.VersionText)]
+// Sans cette ligne, WPF ne suit pas le changement d'echelle entre deux ecrans (csc ne la met pas tout seul).
+[assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace ScarlettLauncher;
 
@@ -26,7 +28,7 @@ namespace ScarlettLauncher;
 public static class SelfUpdate
 {
     // A changer a chaque release (tag GitHub "v" + cette valeur).
-    public const string VersionText = "1.7.0";
+    public const string VersionText = "1.8.0";
     public const string Repo = "vzeol/scarlett-launcher";
 
     public static Version Current => typeof(SelfUpdate).Assembly.GetName().Version;
@@ -38,6 +40,7 @@ public static class SelfUpdate
     public static async Task<Info> Check()
     {
         using var http = Release.Http();
+        http.Timeout = TimeSpan.FromSeconds(10); // verification seulement : l'ouverture de VODKA au demarrage l'attend
         var json = await http.GetStringAsync($"https://api.github.com/repos/{Repo}/releases/latest");
         var r = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(json);
         var tag = r["tag_name"] as string ?? "";
@@ -146,6 +149,7 @@ public class Config
     public string Engine { get; set; } = "ask";       // ask (ecran de choix au demarrage) | larp | vodka (choix retenu)
     public bool SaveFollows { get; set; } = true;     // copier la sauvegarde quand on change de moteur
     public string LastEngine { get; set; } = "";      // moteur du dernier lancement
+    Dictionary<string, object> others = new(); // reglages d'une version plus recente du launcher : gardes tels quels
     [ScriptIgnore] public bool IsNew; // aucun launcher.json : premier lancement de cette copie
 
     [ScriptIgnore] public static string Dir => AppDomain.CurrentDomain.BaseDirectory;
@@ -154,7 +158,17 @@ public class Config
     public static Config Load()
     {
         Config c = null;
-        try { if (File.Exists(FilePath)) c = new JavaScriptSerializer().Deserialize<Config>(File.ReadAllText(FilePath)); } catch { }
+        try
+        {
+            if (File.Exists(FilePath))
+            {
+                var text = File.ReadAllText(FilePath);
+                c = new JavaScriptSerializer().Deserialize<Config>(text);
+                if (new JavaScriptSerializer().DeserializeObject(text) is Dictionary<string, object> all)
+                    c.others = all.Where(k => typeof(Config).GetProperty(k.Key) == null).ToDictionary(k => k.Key, k => k.Value);
+            }
+        }
+        catch { }
         if (c == null) { c = new Config(); c.IsNew = true; }
         if (c.DefaultsVersion < 1) { c.AutoUpdateLauncher = true; c.TestVersions = true; c.DefaultsVersion = 1; }
         // Premier lancement : on garde le dossier au-dessus s'il contient deja des versions de larp,
@@ -165,7 +179,9 @@ public class Config
 
     public void Save()
     {
-        var json = new JavaScriptSerializer().Serialize(this).Replace(",\"", ",\r\n  \"").Replace("{\"", "{\r\n  \"").Replace("}", "\r\n}");
+        var json = new JavaScriptSerializer().Serialize(this);
+        if (others.Count > 0) json = json.Substring(0, json.Length - 1) + "," + new JavaScriptSerializer().Serialize(others).Substring(1);
+        json = json.Replace(",\"", ",\r\n  \"").Replace("{\"", "{\r\n  \"").Replace("}", "\r\n}");
         File.WriteAllText(FilePath, json, new UTF8Encoding(false));
     }
 
@@ -1155,7 +1171,17 @@ public static class Ops
     }
 
     // VODKA n'est pas compte : il vit avec son propre launcher, Scarlett ne doit ni le suivre ni le fermer.
-    public static Process[] Larps() => Process.GetProcessesByName("larp");
+    public static Process[] Larps() => Named("larp");
+#if TEST
+    // Bancs d'essai : seulement les faux programmes du dossier de test, jamais ceux de la vraie installation.
+    public static string TestHome => Environment.GetEnvironmentVariable("SCARLETT_TEST_HOME") ?? Path.Combine(Config.Dir, "test-home");
+    public static Process[] Named(string name) => Process.GetProcessesByName(name).Where(p =>
+    {
+        try { return p.MainModule.FileName.StartsWith(TestHome, StringComparison.OrdinalIgnoreCase); } catch { return false; }
+    }).ToArray();
+#else
+    public static Process[] Named(string name) => Process.GetProcessesByName(name);
+#endif
 
     // ---- Preparation des reglages d'une version jamais lancee.
     // larp n'ecrit la liste de ses reglages (settings.ini, avec noms et valeurs possibles) qu'en demarrant le jeu.

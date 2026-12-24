@@ -1,0 +1,52 @@
+// Regles de navigation et etat des moteurs (Navigation.cs), sans fenetre.
+namespace ScarlettLauncher;
+
+static class NavigationTests
+{
+    static void Is(string what, object got, object want) => VodkaTests.Check(what, Equals(got, want), $"{got} au lieu de {want}");
+
+    public static void Run()
+    {
+        var n = new Navigation();
+        Is("depart sur l'accueil", n.Current, Page.Home);
+        n.Open(Page.Set); n.Back(false);
+        Is("reglages ouverts depuis l'accueil : retour a l'accueil", n.Current, Page.Home);
+        n.Go(Page.Larp); n.Open(Page.Set); n.Open(Page.Journal); n.Back(false);
+        Is("journal ouvert depuis les reglages : retour aux reglages", n.Current, Page.Set);
+        n.Back(false);
+        Is("puis retour a larp", n.Current, Page.Larp);
+        n.Open(Page.Journal);
+        for (int i = 0; i < 5; i++) { n.Open(Page.Set); n.Open(Page.Journal); }
+        n.Back(false);
+        Is("aller-retour journal et reglages : jamais de boucle", n.Current, Page.Larp);
+
+        n.Go(Page.Home); n.Open(Page.Setup); n.Open(Page.Upd);
+        Is("versions ouvertes depuis l'assistant", n.FromSetup, true);
+        n.Back(false); Is("retour a l'assistant", n.Current, Page.Setup);
+        n.Back(false); Is("puis a l'accueil", n.Current, Page.Home);
+
+        n.Go(Page.VodkaPage); n.Open(Page.Set); n.Back(true);
+        Is("VODKA toujours ouvert : retour a sa page", n.Current, Page.VodkaPage);
+        n.Open(Page.Set); n.Back(false);
+        Is("VODKA ferme entre-temps : retour a l'accueil", n.Current, Page.Home);
+        n.Back(false); Is("retour sans chemin : accueil", n.Current, Page.Home);
+        n.Open(Page.Setup); n.Go(Page.Home); n.Open(Page.Upd);
+        Is("une page principale oublie l'ancien chemin", n.FromSetup, false);
+
+        Is("larp absent", EngineStatuses.Larp(running: false, installed: false, gameFound: true, checkFailed: false, checkDone: true, upToDate: false), EngineStatus.NotInstalled);
+        Is("jeu a choisir", EngineStatuses.Larp(false, true, false, false, true, true), EngineStatus.GameMissing);
+        Is("larp en jeu", EngineStatuses.Larp(true, true, true, false, true, false), EngineStatus.Playing);
+        Is("mises a jour injoignables", EngineStatuses.Larp(false, true, true, true, false, false), EngineStatus.CheckFailed);
+        Is("recherche en cours", EngineStatuses.Larp(false, true, true, false, false, false), EngineStatus.Checking);
+        Is("larp a mettre a jour", EngineStatuses.Larp(false, true, true, false, true, false), EngineStatus.UpdateAvailable);
+        Is("larp a jour", EngineStatuses.Larp(false, true, true, false, true, true), EngineStatus.UpToDate);
+
+        Is("VODKA absent", EngineStatuses.Vodka(running: false, embedded: false, launcherOpen: false, installed: false, versionKnown: false, needsUpdate: false), EngineStatus.NotInstalled);
+        Is("VODKA en jeu", EngineStatuses.Vodka(true, true, true, true, true, false), EngineStatus.Playing);
+        Is("VODKA integre", EngineStatuses.Vodka(false, true, true, true, true, false), EngineStatus.SessionOpen);
+        Is("VODKA dans sa fenetre", EngineStatuses.Vodka(false, false, true, true, true, false), EngineStatus.OwnWindow);
+        Is("version de VODKA illisible", EngineStatuses.Vodka(false, false, false, true, false, false), EngineStatus.UnknownVersion);
+        Is("VODKA plus ancien", EngineStatuses.Vodka(false, false, false, true, true, true), EngineStatus.UpdateAvailable);
+        Is("derniere version de VODKA", EngineStatuses.Vodka(false, false, false, true, true, false), EngineStatus.Final);
+    }
+}
