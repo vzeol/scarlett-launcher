@@ -781,22 +781,21 @@ public partial class MainWin : Window
         if (Vodka.GameOpen) { choiceNote.Text = "Le jeu tourne déjà avec VODKA."; return; }
         if (!Vodka.Installed)
         {
-            // Comme pour larp : la derniere version publiee sur le depot de VODKA, telechargee et installee ici.
             vodkaInstalling = true;
             choiceBar.Visibility = Visibility.Visible;
             choiceNote.Foreground = new SolidColorBrush(Color.FromRgb(0xC9, 0xC2, 0xD6));
             try
             {
-                await Vodka.InstallLatest(new Progress<(int pct, string msg)>(p => { choiceBar.Value = p.pct; choiceNote.Text = p.msg; }));
+                await Vodka.Install(new Progress<(int pct, string msg)>(p => { choiceBar.Value = p.pct; choiceNote.Text = p.msg; }));
             }
             catch (Exception ex)
             {
                 vodkaInstalling = false;
                 choiceBar.Visibility = Visibility.Collapsed;
                 choiceNote.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x6B));
-                choiceNote.Text = "VODKA n'a pas pu s'installer : " + ex.Message + "\nRéessaie, ou installe-le depuis sa page (bouton ci-dessous).";
-                var page = new Button { Content = "Ouvrir la page de VODKA", Style = (Style)root.FindResource("Btn"), Padding = new Thickness(14, 6, 14, 6), Margin = new Thickness(0, 10, 0, 0), HorizontalAlignment = HorizontalAlignment.Center };
-                page.Click += (s, e) => Process.Start(new ProcessStartInfo(Vodka.Page) { UseShellExecute = true });
+                choiceNote.Text = "VODKA n'a pas pu s'installer : " + ex.Message + "\nRéessaie ou télécharge le ZIP pour une installation manuelle.";
+                var page = new Button { Content = "Télécharger le ZIP de VODKA", Style = (Style)root.FindResource("Btn"), Padding = new Thickness(14, 6, 14, 6), Margin = new Thickness(0, 10, 0, 0), HorizontalAlignment = HorizontalAlignment.Center };
+                page.Click += (s, e) => Process.Start(new ProcessStartInfo(Vodka.ArchiveUrl) { UseShellExecute = true });
                 F<StackPanel>("ChoicePanel").Children.Add(page);
                 return;
             }
@@ -873,7 +872,7 @@ public partial class MainWin : Window
         var larp = Card("Scarlett · larp", "AMD", !VendorWantsVodka, "Pour les cartes AMD Radeon",
             cur == null ? "Aucune version installée : à installer ensuite" : "Version : " + cur.Label, () => ChooseLarp(remember.IsChecked == true));
         var vodka = Card("VODKA", "NVIDIA", VendorWantsVodka, "Pour les cartes NVIDIA GeForce",
-            Vodka.Installed ? $"{Vodka.VersionText()} installé · ouvre le launcher de VODKA" : "Pas encore installé · un clic l'installe", () => OpenVodka(remember.IsChecked == true));
+            Vodka.Installed ? $"{Vodka.VersionText()} installé · ouvre le launcher de VODKA" : $"v{Vodka.Version} · un clic pour l’installer", () => OpenVodka(remember.IsChecked == true));
         Grid.SetColumn(larp, 0); Grid.SetColumn(vodka, 2);
         grid.Children.Add(larp); grid.Children.Add(vodka);
         panel.Children.Add(grid);

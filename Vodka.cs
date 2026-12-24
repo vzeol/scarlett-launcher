@@ -1,12 +1,10 @@
-// Moteur VODKA (git.vodka.build/skuza/vodka), conseille pour les cartes NVIDIA : un autre programme base sur larp,
-// installe a part par son propre installeur, avec son propre launcher. Scarlett ne l'embarque pas : il ouvre le
-// launcher de VODKA et fait suivre la sauvegarde d'un moteur a l'autre.
+// Scarlett installe VODKA a part, ouvre son launcher et fait suivre la sauvegarde d'un moteur a l'autre.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Net.Http;
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
@@ -16,7 +14,10 @@ namespace ScarlettLauncher;
 
 public static class Vodka
 {
-    public const string Page = "https://git.vodka.build/skuza/vodka/releases/latest";
+    public const string Version = "0.9.1";
+    public const string ArchiveUrl = "https://dl.ashenone.fr/vodka/" + Version + "/vodka-win64.zip";
+    const string ArchiveSha256 = "ed700da6740db50f7c1a6357ecbeb20e63083008a63a781077a3cb09653d104d";
+    const int ArchiveSize = 26778254;
 
     static string Local => Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
     static string Roaming => Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
@@ -83,94 +84,69 @@ public static class Vodka
         return "";
     }
 
-    // ---- Installation en un clic : la derniere version publiee de VODKA-Setup.exe, verifiee avec SHA256SUMS.txt,
-    // puis lancee en mode silencieux (/S, installeur NSIS : il s'installe dans %LOCALAPPDATA%\VODKA, sans droits admin).
-    const string Api = "https://git.vodka.build/api/v1/repos/skuza/vodka/releases/latest";
-
-    public static async Task InstallLatest(IProgress<(int pct, string msg)> prog)
+    public static async Task Install(IProgress<(int pct, string msg)> prog)
     {
-        prog.Report((0, "Recherche de la dernière version de VODKA…"));
-        string setupUrl = null, sumsUrl = null, tag = "";
-        long size = 0;
-        using (var http = Release.Http())
-        {
-            var json = await http.GetStringAsync(Api);
-            if (new JavaScriptSerializer().DeserializeObject(json) is Dictionary<string, object> rel)
-            {
-                tag = rel.TryGetValue("tag_name", out var t) ? t as string ?? "" : "";
-                if (rel.TryGetValue("assets", out var a) && a is object[] assets)
-                    foreach (var o in assets.OfType<Dictionary<string, object>>())
-                    {
-                        var name = o["name"] as string;
-                        var url = o["browser_download_url"] as string;
-                        if (string.Equals(name, "VODKA-Setup.exe", StringComparison.OrdinalIgnoreCase)) { setupUrl = url; size = Convert.ToInt64(o["size"]); }
-                        if (string.Equals(name, "SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase)) sumsUrl = url;
-                    }
-            }
-            if (setupUrl == null) throw new Exception("le fichier d'installation de VODKA est introuvable sur sa page.");
-
-            string expected = "";
-            if (sumsUrl != null)
-            {
-                var sums = await http.GetStringAsync(sumsUrl);
-                var m = Regex.Match(sums, @"(?im)^([0-9a-f]{64})\s+\*?VODKA-Setup\.exe\s*$");
-                if (m.Success) expected = m.Groups[1].Value.ToLowerInvariant();
-            }
-
-            // Dossier temporaire unique a chaque installation (pas de fichier partage entre deux launchers).
-            var dir = Path.Combine(Path.GetTempPath(), "scarlett-vodka-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(dir);
-            var setup = Path.Combine(dir, "VODKA-Setup.exe");
-            try
-            {
-            using (var resp = await http.GetAsync(setupUrl, HttpCompletionOption.ResponseHeadersRead))
-            {
-                resp.EnsureSuccessStatusCode();
-                long total = resp.Content.Headers.ContentLength ?? size;
-                using var s = await resp.Content.ReadAsStreamAsync();
-                using var f = File.Create(setup);
-                var buf = new byte[1 << 16];
-                long done = 0; int read, last = -1;
-                while ((read = await s.ReadAsync(buf, 0, buf.Length)) > 0)
-                {
-                    await f.WriteAsync(buf, 0, read);
-                    done += read;
-                    int pct = total > 0 ? (int)(done * 80 / total) : 40;
-                    if (pct != last) { last = pct; prog.Report((pct, $"Téléchargement de VODKA {tag}…  {done / 1048576} / {Math.Max(total, done) / 1048576} Mo")); }
-                }
-            }
-            }
-            catch { TryDeleteDir(dir); throw; } // telechargement coupe : pas de fichier a moitie telecharge qui traine
-
-            prog.Report((82, "Vérification du fichier…"));
-            // Pas d'empreinte publiee = on ne lance pas un programme qu'on ne peut pas verifier.
-            if (expected == "") { TryDeleteDir(dir); throw new Exception("VODKA n'a pas publié l'empreinte de son installeur, impossible de vérifier le fichier."); }
-            int exit;
-            // Le fichier reste ouvert en lecture seule partagee de la verification jusqu'au lancement :
-            // personne ne peut le remplacer entre les deux.
-            using (var guard = new FileStream(setup, FileMode.Open, FileAccess.Read, FileShare.Read))
-            {
-                string got;
-                using (var sha = SHA256.Create())
-                    got = BitConverter.ToString(await Task.Run(() => sha.ComputeHash(guard))).Replace("-", "").ToLowerInvariant();
-                if (got != expected) { guard.Dispose(); TryDeleteDir(dir); throw new Exception("le fichier téléchargé ne correspond pas à celui publié par VODKA : installation annulée."); }
-
-                prog.Report((88, "Installation de VODKA…"));
-                using var p = Process.Start(new ProcessStartInfo(setup, "/S") { UseShellExecute = true, WorkingDirectory = dir });
-                guard.Dispose();
-                if (!await Task.Run(() => p.WaitForExit(5 * 60 * 1000))) { TryDeleteDir(dir); throw new Exception("l'installation de VODKA ne se termine pas."); }
-                exit = p.ExitCode;
-            }
-            // L'installeur NSIS peut rendre la main juste avant la fin de la copie : on attend que le launcher apparaisse.
-            for (int i = 0; i < 60 && !Installed; i++) await Task.Delay(500);
-            TryDeleteDir(dir);
-            if (exit != 0) throw new Exception($"l'installeur de VODKA a signalé une erreur (code {exit}).");
-            if (!Installed) throw new Exception("l'installation de VODKA n'a pas abouti.");
-            prog.Report((100, "VODKA est installé"));
-        }
+        prog.Report((0, $"Téléchargement de VODKA v{Version}…"));
+        using var http = Release.Http();
+        using var response = await http.GetAsync(ArchiveUrl, System.Net.Http.HttpCompletionOption.ResponseHeadersRead);
+        response.EnsureSuccessStatusCode();
+        using var stream = await response.Content.ReadAsStreamAsync();
+        await InstallArchive(stream, Dir, prog);
     }
 
-    static void TryDeleteDir(string d) { try { Directory.Delete(d, true); } catch { } }
+    internal static async Task InstallArchive(Stream stream, string destination, IProgress<(int pct, string msg)> prog)
+    {
+        // La version est figee. On limite la taille et on verifie le ZIP avant toute extraction.
+        using var zip = new MemoryStream(ArchiveSize);
+        var buffer = new byte[65536];
+        int read, last = -1;
+        while ((read = await stream.ReadAsync(buffer, 0, buffer.Length)) > 0)
+        {
+            if (zip.Length + read > ArchiveSize) throw new InvalidDataException("Le fichier VODKA est trop volumineux.");
+            zip.Write(buffer, 0, read);
+            int pct = (int)(zip.Length * 80 / ArchiveSize);
+            if (pct != last)
+            {
+                last = pct;
+                prog.Report((pct, $"Téléchargement de VODKA v{Version}… {zip.Length / 1048576} / {ArchiveSize / 1048576} Mo"));
+            }
+        }
+
+        prog.Report((82, "Vérification du fichier…"));
+        await Task.Run(() =>
+        {
+            zip.Position = 0;
+            using var sha = SHA256.Create();
+            var hash = BitConverter.ToString(sha.ComputeHash(zip)).Replace("-", "").ToLowerInvariant();
+            if (hash != ArchiveSha256)
+                throw new InvalidDataException("L’empreinte du ZIP de VODKA est incorrecte. Installation annulée.");
+
+            // Extraction a cote du dossier final, puis renommage sur le meme volume.
+            var stage = Path.Combine(Path.GetDirectoryName(destination), Path.GetRandomFileName());
+            try
+            {
+                prog.Report((88, "Installation de VODKA…"));
+                zip.Position = 0;
+                using (var archive = new ZipArchive(zip, ZipArchiveMode.Read, true))
+                    archive.ExtractToDirectory(stage);
+                if (!File.Exists(Path.Combine(stage, "vodka.exe")) || !File.Exists(Path.Combine(stage, "vodka-launcher.exe")))
+                    throw new InvalidDataException("Le programme ou le lanceur de VODKA manque dans le ZIP.");
+
+                if (Directory.Exists(destination))
+                {
+                    if (Directory.EnumerateFileSystemEntries(destination).Any())
+                        throw new IOException("Le dossier VODKA contient déjà des fichiers. Déplace-le avant de réessayer.");
+                    Directory.Delete(destination);
+                }
+                Directory.Move(stage, destination);
+            }
+            finally
+            {
+                try { if (Directory.Exists(stage)) Directory.Delete(stage, true); } catch { }
+            }
+        });
+        prog.Report((100, "VODKA est installé"));
+    }
 
     // ---- La sauvegarde suit le moteur : on copie la plus recente vers l'autre, l'ancienne est mise de cote avant.
     static DateTime Newest(string dir) =>

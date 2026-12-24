@@ -10,6 +10,7 @@ Une seule fenêtre : **Jouer**, **mises à jour** de larp, **réglages**. Aucun 
 
 - **Jouer / Fermer le jeu**, avec l'état en direct (préparation des shaders, manette détectée).
 - **Carte graphique détectée** (AMD / NVIDIA) : la bonne version de larp est prise sur les releases officielles.
+- **VODKA pour NVIDIA** : Scarlett installe la version fixe 0.9.1 depuis [dl.ashenone.fr](https://dl.ashenone.fr/vodka/0.9.1/vodka-win64.zip) après vérification du SHA-256 intégré au launcher. Les [sources de VODKA 0.9.1](https://dl.ashenone.fr/vodka/0.9.1/vodka-0.9.1-source.zip) sont disponibles sous GPLv3.
 - **Mises à jour à côté** : chaque version de larp s'installe dans son propre dossier (empreinte SHA-256 vérifiée), avec les saves, les réglages et le chemin du jeu reportés. On revient à une version précédente en un clic.
 - **Préréglages** Bas / Moyen / Élevé / Ultra / Personnalisé, construits uniquement sur les réglages testés par larp.
 - **Tous les réglages du menu F10** de larp (image, fluidité, rendu, affichage), lus depuis les descriptions que larp écrit lui-même : les nouvelles options apparaissent toutes seules. Les réglages non testés ne sont pas proposés.
