@@ -55,11 +55,12 @@ Compilé avec `-define:TEST`, le launcher s'ouvre hors écran et ne voit que les
 |---|---|
 | `Navigation.cs` | Règles sans fenêtre : pages, chemin de retour, état de chaque moteur |
 | `Menu.cs` | Accueil commun, cartes des moteurs, passage d'une page à l'autre |
-| `MainWindow.cs` | Démarrage, mise en page, page larp, versions, réglages, ouverture de VODKA |
+| `MainWindow.cs` | Démarrage, mise en page, page larp, versions, réglages |
 | `Features.cs` | Assistant, journal, touches, sauvegardes, stockage, raccourci |
 | `Presets.cs` | Préréglages, configuration conseillée, préparation des shaders |
 | `Troubleshooting.cs`, `LarpCrash.cs` | Diagnostic des arrêts et correctifs |
 | `Core.cs` | Configuration, matériel, installation et lancement de larp, mise à jour du launcher |
+| `VodkaPage.cs` | Passage d'un moteur à l'autre ; page de VODKA : installation, ouverture, intégration, fermeture |
 | `Vodka.cs`, `VodkaHost.cs` | Installation de VODKA et copie des sauvegardes ; sa fenêtre dans celle de Scarlett |
 | `Live.cs`, `Presence.cs` | Statut Discord |
 | `tests/` | Règles, installation de VODKA, fenêtre intégrée et parcours complets |
