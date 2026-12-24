@@ -216,7 +216,38 @@ public partial class MainWin
         cfg.LastEngine = "vodka"; cfg.Save();
     }
 
-    async void OpenVodka(bool remember, bool byUser = true)
+    bool vodkaReplaceFailed; // depuis l'ouverture de Scarlett : on ne redemande pas a chaque clic
+
+    // La question n'est posee que si la personne n'a pas deja choisi de garder cette version.
+    bool AskAboutVodka(string installed) => !vodkaReplaceFailed && cfg.IgnoredVodka != installed;
+
+    // Reponses dans l'ordre : remplacer, garder.
+    static (string title, string text, string[] buttons) ReplaceQuestion(VodkaOffer offer, string installed)
+    {
+        const string kept = "\n\nTes mods, tes réglages et tes sauvegardes sont gardés.";
+        return offer == VodkaOffer.Older
+            ? ("Mettre à jour VODKA ?", $"Tu as la {installed}, la v{Vodka.Version} est la dernière. VODKA n'est plus maintenu : la version installée par Scarlett ne cherche donc plus de mises à jour." + kept,
+                new[] { "Mettre à jour", "Garder la mienne" })
+            : ("Remplacer VODKA ?", "VODKA n'est plus maintenu, mais le tien cherche encore des mises à jour à une adresse abandonnée. Si quelqu'un la reprenait, il pourrait te proposer un faux programme.\n\n"
+                + $"Scarlett peut le remplacer par la même version ({installed}), qui ne cherche plus de mises à jour." + kept,
+                new[] { "Remplacer", "Garder la mienne" });
+    }
+
+    public void CaptureVodkaAsk(string png, VodkaOffer offer, string installed)
+    {
+        var (title, text, buttons) = ReplaceQuestion(offer, installed);
+        CaptureAsk(png, title, text, buttons);
+    }
+
+    // Lien de l'accueil, apres un refus ou un echec : la question est posee de nouveau.
+    void ReplaceVodka(bool remember)
+    {
+        vodkaReplaceFailed = false;
+        cfg.IgnoredVodka = ""; cfg.Save();
+        OpenVodka(remember, onlyReplace: true);
+    }
+
+    async void OpenVodka(bool remember, bool byUser = true, bool onlyReplace = false)
     {
         if (vodkaInstalling || vodkaOpening) return;
         if (byUser) userChose = true;
@@ -237,10 +268,20 @@ public partial class MainWin
         if (Vodka.GameOpen) { MenuSay("Le jeu tourne déjà avec VODKA."); return; }
         var installed = Vodka.Installed;
         var previousVersion = installed ? Vodka.VersionText() : null;
-        bool update = installed && !Vodka.LauncherOpen && Vodka.NeedsUpdate(previousVersion)
-            && MessageBox.Show($"VODKA {previousVersion} est installé. Passer à la v{Vodka.Version} avec Scarlett ?\n\n"
-                + "Les fichiers remplacés seront sauvegardés. Choisis Non pour ouvrir ta version actuelle.",
-                "Scarlett Launcher", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
+        var offer = Vodka.LauncherOpen ? VodkaOffer.None : Vodka.Offer();
+        bool update = false;
+        if (offer != VodkaOffer.None && AskAboutVodka(previousVersion))
+        {
+            var (title, text, buttons) = ReplaceQuestion(offer, previousVersion);
+            int answer = Ask(title, text, buttons);
+            if (answer < 0) return;
+            update = answer == 0;
+            if (!update)
+            {
+                cfg.IgnoredVodka = previousVersion; cfg.Save();
+                if (onlyReplace) { RefreshCards(); return; }
+            }
+        }
         if (!installed || update)
         {
             var bar = F<ProgressBar>("MenuBar");
@@ -253,7 +294,8 @@ public partial class MainWin
             }
             catch (Exception ex)
             {
-                MenuSay(update ? "Mise à jour de VODKA impossible : " + ex.Message
+                vodkaReplaceFailed = update;
+                MenuSay(update ? "VODKA n'a pas été remplacé : " + ex.Message + (Vodka.Installed ? "\nTu peux toujours l'ouvrir en cliquant sur sa carte." : "")
                     : "VODKA n'a pas pu s'installer : " + ex.Message + "\nRéessaie ou télécharge le ZIP pour une installation manuelle.", BadBrush);
                 if (!update) F<Button>("MenuZip").Visibility = Visibility.Visible;
                 return;

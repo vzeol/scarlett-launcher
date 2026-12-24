@@ -146,6 +146,7 @@ public partial class MainWin
         void Follow(bool on) { if (syncing) return; cfg.SaveFollows = on; cfg.Save(); }
         follow.Checked += (s, e) => Follow(true);
         follow.Unchecked += (s, e) => Follow(false);
+        F<Button>("VodkaReplace").Click += (s, e) => ReplaceVodka(remember.IsChecked == true);
         F<Button>("MenuZip").Click += (s, e) => OpenShell(Vodka.ArchiveUrl);
     }
 
@@ -174,8 +175,13 @@ public partial class MainWin
 
         bool installed = Vodka.Installed, embedded = vodkaHost?.Attached == true;
         var version = installed ? Vodka.VersionText() : null;
-        var vodka = EngineStatuses.Vodka(Vodka.GameOpen, embedded, Vodka.LauncherOpen, installed, !string.IsNullOrEmpty(version), installed && Vodka.NeedsUpdate(version));
+        var offer = Vodka.Offer();
+        var vodka = EngineStatuses.Vodka(Vodka.GameOpen, embedded, Vodka.LauncherOpen, installed, offer, Vodka.IsScarlettCopy);
         vodkaCard.Set(VendorWantsVodka, version, vodka, "v" + Vodka.Version, embedded ? "Reprendre" : installed ? "Ouvrir" : "Installer");
+        // La question ne revient plus apres un refus ou un echec : ce lien permet de changer d'avis.
+        var replace = F<Button>("VodkaReplace");
+        replace.Content = offer == VodkaOffer.Older ? $"Passer VODKA à la v{Vodka.Version}" : "Remplacer VODKA par la version sans mises à jour";
+        replace.Visibility = vodka is EngineStatus.UpdateAvailable or EngineStatus.ReplaceAvailable && !AskAboutVodka(version) ? Visibility.Visible : Visibility.Collapsed;
     }
 
     static (string text, Brush color) StatusLine(EngineStatus s, string newVersion) => s switch
@@ -188,6 +194,7 @@ public partial class MainWin
         EngineStatus.Checking => ("Recherche de mise à jour…", MutedBrush),
         EngineStatus.CheckFailed => ("Mises à jour non vérifiées", MutedBrush),
         EngineStatus.UpdateAvailable => ($"↑  {newVersion} disponible", WarnBrush),
+        EngineStatus.ReplaceAvailable => ("↑  Remplacement conseillé", WarnBrush),
         EngineStatus.UpToDate => ("✓  À jour", OkBrush),
         EngineStatus.Final => ("✓  Version finale", OkBrush),
         _ => ("Version inconnue", MutedBrush),
@@ -197,7 +204,7 @@ public partial class MainWin
     bool MenuLocked => vodkaInstalling || vodkaOpening;
     void RefreshMenuLock()
     {
-        foreach (var n in new[] { "LarpCard", "VodkaCard", "RememberChk", "FollowChk", "LogsBtn", "SetBtn" })
+        foreach (var n in new[] { "LarpCard", "VodkaCard", "VodkaReplace", "RememberChk", "FollowChk", "LogsBtn", "SetBtn" })
         {
             var c = F<Control>(n);
             c.IsEnabled = !MenuLocked;

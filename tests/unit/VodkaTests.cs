@@ -53,7 +53,7 @@ static class VodkaTests
         static readonly Dictionary<string, string> New = new()
         {
             ["vodka.exe"] = "jeu 0.9.2", ["vodka-launcher.exe"] = "launcher 0.9.2", ["CHANGELOG.md"] = "# Changelog\n\n## 0.9.2 - derniere",
-            [@"shader-replace\a.dxil"] = "shader neuf", ["README.md"] = "neuf",
+            [@"shader-replace\a.dxil"] = "shader neuf", ["README.md"] = "neuf", ["MODIFICATIONS.md"] = "copie de Scarlett",
         };
         static readonly Dictionary<string, string> Old = new()
         {
@@ -157,6 +157,23 @@ static class VodkaTests
             Check("retour arriere partiel : les autres reviennent, l'original est garde et son dossier donne", kept != null && msg.Contains(kept) && msg.Contains(blocked)
                 && Old.All(f => File.ReadAllText(Path.Combine(f.Key == blocked ? kept : d, f.Key)) == f.Value), msg);
 
+            // La 0.9.2 officielle : seuls le launcher et la marque changent.
+            var official = Merged(New, new() { ["vodka-launcher.exe"] = "launcher officiel", [@"mods\a.asi"] = "mon mod", ["SDL3.dll"] = "ajoute" });
+            official.Remove("MODIFICATIONS.md");
+            d = Folder(official);
+            Check("0.9.2 officielle : remplacee, mods et DLL gardes", Install(d, "v0.9.2", Plan(zip), zip) == null && Same(d, Merged(official, New)));
+            var saved = Beside(d, "sauvegarde-v0.9.2").SingleOrDefault();
+            Check("0.9.2 officielle : seul son launcher est mis de cote", saved != null && Same(saved, new() { ["vodka-launcher.exe"] = "launcher officiel" }));
+
+            // Coupe net (PC eteint) : la version et la marque arrivent en dernier, donc Scarlett repropose.
+            var order = new List<string>();
+            var noted = Plan(zip);
+            noted.Replace = (src, target, old) => { order.Add(Path.GetFileName(target)); Check("la marque n'est pas encore la pendant le remplacement de " + order.Last(), !File.Exists(Path.Combine(Path.GetDirectoryName(target), "MODIFICATIONS.md"))); File.Replace(src, target, old); };
+            Install(Folder(Old), "v0.9.1", noted, zip);
+            Check("la version affichee change apres les programmes", order.Last() == "CHANGELOG.md" && order.Contains("vodka.exe"), string.Join(" ", order));
+
+            RealPackages();
+
             // Reste d'une installation coupee.
             d = Folder(null);
             Directory.CreateDirectory(d + ".installation-reste");
@@ -171,6 +188,32 @@ static class VodkaTests
             Install(d, "v0.9.1", plan, zip);
             Check("fermer Scarlett pendant le remplacement : refuse, et la mise a jour se termine", allowed == false && Same(d, Merged(Old, New)));
             Check("ensuite Scarlett peut se fermer", Vodka.TryStopInstall());
+        }
+
+        // Les deux vrais ZIP, s'ils sont fournis : SCARLETT_TEST_PACKAGES = <officiel>|<copie de Scarlett>.
+        void RealPackages()
+        {
+            var zips = (Environment.GetEnvironmentVariable("SCARLETT_TEST_PACKAGES") ?? "").Split('|');
+            if (zips.Length != 2) { Console.WriteLine("(saute)  vrais ZIP de VODKA : SCARLETT_TEST_PACKAGES absent"); return; }
+            var d = Folder(null);
+            ZipFile.ExtractToDirectory(zips[0], d);
+            var before = Directory.GetFiles(d, "*", SearchOption.AllDirectories).Length;
+            Directory.CreateDirectory(Path.Combine(d, "mods")); File.WriteAllText(Path.Combine(d, @"mods\a.asi"), "mon mod"); File.WriteAllText(Path.Combine(d, "SDL3.dll"), "ajoute");
+            // Empreinte et taille : celles que Scarlett exige vraiment.
+            var plan = new Vodka.InstallPlan { InUse = () => false };
+            var zip = File.ReadAllBytes(zips[1]);
+            var msg = Install(d, "v0.9.2", plan, zip);
+            Check("vrais ZIP : taille et empreinte attendues par Scarlett, remplacement reussi", msg == null && zip.Length == plan.Size, msg + " " + zip.Length);
+            using var a = ZipFile.OpenRead(zips[1]);
+            Check("vrais ZIP : dossier identique a la copie de Scarlett", a.Entries.Where(e => e.Name != "").All(e =>
+            {
+                using var m = new MemoryStream(); using (var s = e.Open()) s.CopyTo(m);
+                return m.ToArray().SequenceEqual(File.ReadAllBytes(Path.Combine(d, e.FullName)));
+            }));
+            Check("vrais ZIP : mod et DLL ajoutes gardes", File.ReadAllText(Path.Combine(d, @"mods\a.asi")) == "mon mod" && File.ReadAllText(Path.Combine(d, "SDL3.dll")) == "ajoute"
+                && Directory.GetFiles(d, "*", SearchOption.AllDirectories).Length == before + 3);
+            var saved = Beside(d, "sauvegarde-v0.9.2").Single();
+            Check("vrais ZIP : seul l'ancien launcher est mis de cote", Directory.GetFiles(saved, "*", SearchOption.AllDirectories).Select(Path.GetFileName).SequenceEqual(new[] { "vodka-launcher.exe" }));
         }
 
         // Petit serveur local : envoie une partie du fichier, puis se tait ou coupe.

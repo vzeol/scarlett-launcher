@@ -28,7 +28,7 @@ namespace ScarlettLauncher;
 public static class SelfUpdate
 {
     // A changer a chaque release (tag GitHub "v" + cette valeur).
-    public const string VersionText = "1.8.0";
+    public const string VersionText = "1.8.1";
     public const string Repo = "vzeol/scarlett-launcher";
 
     public static Version Current => typeof(SelfUpdate).Assembly.GetName().Version;
@@ -146,6 +146,7 @@ public class Config
     public int WarmupThreads { get; set; }
     public string IgnoredSelf { get; set; } = "";   // "Ignorer cette version" sur la fenetre de lancement
     public string IgnoredLarp { get; set; } = "";
+    public string IgnoredVodka { get; set; } = "";  // version de VODKA que la personne a choisi de garder
     public string Engine { get; set; } = "ask";       // ask (ecran de choix au demarrage) | larp | vodka (choix retenu)
     public bool SaveFollows { get; set; } = true;     // copier la sauvegarde quand on change de moteur
     public string LastEngine { get; set; } = "";      // moteur du dernier lancement

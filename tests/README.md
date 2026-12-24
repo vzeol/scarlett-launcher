@@ -7,6 +7,7 @@ Compile et joue tout : d'abord les tests sans l'interface (`unit`), puis les sc�
 
 - Sans l'interface seulement : `-Only unit` (règles de navigation, installation et réparation de VODKA, fenêtre intégrée)
 - Un seul scénario ou un groupe : `-Only BUG1`, `-Only D` (D à D5), `-Only A,G`
+- Avec les deux vrais ZIP de VODKA : `$env:SCARLETT_TEST_PACKAGES = "<officiel>|<copie de Scarlett>"` avant `-Only unit`
 - Sans recompiler : `-NoBuild`
 - Banc rangé hors du dépôt : `-Source <dossier de build.cmd>`
 - Vérifier le banc lui-même, sans le launcher : `-Mock`
@@ -25,6 +26,7 @@ Prérequis : Windows, .NET Framework 4.8, le compilateur C# indiqué dans `build
 | F, F2 | VODKA fermé par l'utilisateur |
 | G, G2 | un jeu tourne déjà |
 | H1, H2, H3 | VODKA retenu mais absent ; VODKA qui plante, ou lent à répondre, au démarrage |
+| R1, R2 | VODKA officiel : remplacement refusé (retenu), impossible, puis accepté avec un téléchargement local |
 
 Fichiers : `unit/` (tests sans l'interface), `runner/Tests.cs` (scénarios et pilotage), `fake/FakeVodka.cs` (faux launcher de VODKA), `fake/Idle.cs`
 (faux larp et faux VODKA en jeu), `fake/MockLauncher.cs` (imitation de Scarlett pour `-Mock`),

@@ -45,7 +45,7 @@ public static class Program
                     w.ShowPage(page);
                     await Task.Delay(600);
                     w.Capture(Png(page.ToString()));
-                    if (page == Page.Upd) { w.CaptureVersionList(Png("UpdVersions")); w.CaptureAsk(Png("Ask")); w.CaptureCrashAsk(Png("CrashNvidia12"), "nvidia", 12); w.CaptureCrashAsk(Png("CrashNvidia8"), "nvidia", 8); w.CaptureCrashAsk(Png("CrashAmd16"), "amd", 16); }
+                    if (page == Page.Upd) { w.CaptureVersionList(Png("UpdVersions")); w.CaptureAsk(Png("Ask")); w.CaptureVodkaAsk(Png("AskVodka"), VodkaOffer.SelfUpdating, "v0.9.2"); w.CaptureVodkaAsk(Png("AskVodkaOlder"), VodkaOffer.Older, "v0.9.1"); w.CaptureCrashAsk(Png("CrashNvidia12"), "nvidia", 12); w.CaptureCrashAsk(Png("CrashNvidia8"), "nvidia", 8); w.CaptureCrashAsk(Png("CrashAmd16"), "amd", 16); }
                 }
                 // Petites fenetres et mises a l'echelle de Windows : un ecran 1920x1080 a 150 % n'offre que 1280x720 a la fenetre.
                 foreach (var (width, height, scale) in new[] { (780, 900, 1.0), (780, 820, 1.25), (780, 700, 1.5), (540, 600, 1.0), (540, 1000, 1.0), (1280, 700, 1.0) })
@@ -227,6 +227,7 @@ public partial class MainWin : Window
           <Button x:Name='LarpCard' Style='{StaticResource Card}'/>
           <Button x:Name='VodkaCard' Style='{StaticResource Card}'/>
         </WrapPanel>
+        <Button x:Name='VodkaReplace' Style='{StaticResource Link}' FontSize='12.5' HorizontalAlignment='Center' Margin='0,2,0,8' Visibility='Collapsed'/>
         <StackPanel HorizontalAlignment='Center' Margin='0,4,0,0'>
           <CheckBox x:Name='RememberChk' FocusVisualStyle='{StaticResource Focus}' Foreground='#C9C2D6' FontSize='12.5' Margin='0,0,0,6' Content='Retenir mon choix (ouvrir directement la prochaine fois)'
                     ToolTip='Pour revoir cet accueil au démarrage : garde Maj enfoncée en ouvrant Scarlett.'/>

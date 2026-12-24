@@ -47,7 +47,7 @@ public sealed class Navigation
     }
 }
 
-public enum EngineStatus { NotInstalled, GameMissing, Playing, SessionOpen, OwnWindow, Checking, CheckFailed, UpdateAvailable, UpToDate, Final, UnknownVersion }
+public enum EngineStatus { NotInstalled, GameMissing, Playing, SessionOpen, OwnWindow, Checking, CheckFailed, UpdateAvailable, ReplaceAvailable, UpToDate, Final, UnknownVersion }
 
 public static class EngineStatuses
 {
@@ -60,12 +60,13 @@ public static class EngineStatuses
         : upToDate ? EngineStatus.UpToDate
         : EngineStatus.UpdateAvailable;
 
-    public static EngineStatus Vodka(bool running, bool embedded, bool launcherOpen, bool installed, bool versionKnown, bool needsUpdate) =>
+    public static EngineStatus Vodka(bool running, bool embedded, bool launcherOpen, bool installed, VodkaOffer offer, bool scarlettCopy) =>
         running ? EngineStatus.Playing
         : embedded ? EngineStatus.SessionOpen
         : launcherOpen ? EngineStatus.OwnWindow
         : !installed ? EngineStatus.NotInstalled
-        : !versionKnown ? EngineStatus.UnknownVersion
-        : needsUpdate ? EngineStatus.UpdateAvailable
-        : EngineStatus.Final; // VODKA n'est plus developpe : il n'y aura pas de version suivante
+        : offer == VodkaOffer.Older ? EngineStatus.UpdateAvailable
+        : offer == VodkaOffer.SelfUpdating ? EngineStatus.ReplaceAvailable
+        : scarlettCopy ? EngineStatus.Final // VODKA n'est plus developpe : il n'y aura pas de version suivante
+        : EngineStatus.UnknownVersion;
 }

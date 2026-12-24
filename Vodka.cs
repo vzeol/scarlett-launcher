@@ -13,12 +13,17 @@ using System.Web.Script.Serialization;
 
 namespace ScarlettLauncher;
 
+// Ce que Scarlett propose pour le VODKA installe. Il n'est plus developpe : 0.9.2 est sa derniere version, et la copie
+// de Scarlett est la meme, sans la recherche de mises a jour (l'adresse abandonnee pourrait etre reprise par n'importe qui).
+public enum VodkaOffer { None, Older, SelfUpdating }
+
 public static class Vodka
 {
     public const string Version = "0.9.2";
-    public const string ArchiveUrl = "https://dl.ashenone.fr/vodka/" + Version + "/vodka-win64.zip";
-    const string ArchiveSha256 = "8661734d7297ecf32f295c882f81f193d0ed5b208aa2a840608133d46a92fb3c";
-    const int ArchiveSize = 28463785;
+    public const string ArchiveUrl = "https://dl.ashenone.fr/vodka/" + Version + "/vodka-win64-scarlett.zip";
+    const string ArchiveSha256 = "953bc040120996a39b2fea36fc3757148dd1090a93be6f99549fcb90518a5ec4";
+    const int ArchiveSize = 29136597;
+    const string CopyMark = "MODIFICATIONS.md"; // present seulement dans la copie de Scarlett
 
 #if TEST
     static string Local => Path.Combine(Ops.TestHome, "Local");
@@ -92,22 +97,34 @@ public static class Vodka
         return "";
     }
 
-    public static bool NeedsUpdate(string installed)
+    // La version de Scarlett, sans recherche de mises a jour.
+    public static bool IsScarlettCopy => File.Exists(Path.Combine(Dir, CopyMark));
+
+    public static VodkaOffer Offer() => Installed ? OfferFor(VersionText(), IsScarlettCopy) : VodkaOffer.None;
+
+    // Version illisible ou plus recente : on n'y touche pas.
+    public static VodkaOffer OfferFor(string installed, bool scarlettCopy)
     {
-        var number = installed.TrimStart('v');
-        var parts = number.Split('-');
-        if (!System.Version.TryParse(parts[0], out var current)) return false;
+        var parts = installed.TrimStart('v').Split('-');
+        if (!System.Version.TryParse(parts[0], out var current)) return VodkaOffer.None;
         var target = System.Version.Parse(Version);
-        return current < target || (current == target && parts.Length > 1);
+        if (current < target || (current == target && parts.Length > 1)) return VodkaOffer.Older;
+        return current == target && !scarlettCopy ? VodkaOffer.SelfUpdating : VodkaOffer.None;
     }
 
-    // VODKA n'est plus developpe : 0.9.2 est sa derniere version. Trois cas seulement : premiere installation,
-    // version plus ancienne a remplacer, dossier abime a reparer.
+    // Trois cas seulement : premiere installation, VODKA a remplacer (voir VodkaOffer), dossier abime a reparer.
     // Le plan reunit ce que les tests remplacent ; Scarlett n'utilise que ses valeurs par defaut.
     internal sealed class InstallPlan
     {
+#if TEST
+        // Jamais le vrai serveur : « adresse|empreinte|taille » d'un ZIP local, ou une adresse qui ne repond pas.
+        static readonly string[] zip = (Environment.GetEnvironmentVariable("SCARLETT_TEST_ZIP") ?? "http://127.0.0.1:9/|" + ArchiveSha256 + "|" + ArchiveSize).Split('|');
+        public string Url = zip[0], Sha256 = zip[1];
+        public int Size = int.Parse(zip[2]);
+#else
         public string Url = ArchiveUrl, Sha256 = ArchiveSha256;
         public int Size = ArchiveSize;
+#endif
         public TimeSpan Wait = TimeSpan.FromSeconds(30); // sans rien recevoir du serveur
         public Func<bool> InUse = () => GameOpen || LauncherOpen;
         public Action<string, string, string> Replace = File.Replace; // (nouveau, cible, ancien fichier garde)
@@ -146,7 +163,7 @@ public static class Vodka
             prog.Report((0, $"Téléchargement de VODKA v{Version}…"));
             using var http = Release.Http();
             using var response = await Connect(http, plan, stop.Token);
-            response.EnsureSuccessStatusCode();
+            if (!response.IsSuccessStatusCode) throw new IOException($"Le serveur de VODKA n’a pas donné le fichier (erreur {(int)response.StatusCode}). Réessaie plus tard.");
             using var stream = await response.Content.ReadAsStreamAsync();
             using var zip = await Download(stream, prog, plan, stop.Token);
 
@@ -167,6 +184,7 @@ public static class Vodka
         limit.CancelAfter(plan.Wait);
         try { return await http.GetAsync(plan.Url, System.Net.Http.HttpCompletionOption.ResponseHeadersRead, limit.Token); }
         catch (OperationCanceledException) when (!cancel.IsCancellationRequested) { throw NoAnswer(); }
+        catch (System.Net.Http.HttpRequestException ex) { throw new IOException("Impossible de joindre le serveur de VODKA. Vérifie ta connexion, puis réessaie.", ex); }
     }
 
     // La taille est connue et limitee ; l'empreinte est verifiee avant toute extraction.
@@ -281,7 +299,7 @@ public static class Vodka
         var started = new Stack<(string name, bool existed)>();
         var files = Directory.EnumerateFiles(stage, "*", SearchOption.AllDirectories)
             .Select(path => path.Substring(stage.Length + 1))
-            .OrderBy(name => name == "CHANGELOG.md").ToList(); // La version affichee change en dernier.
+            .OrderBy(name => name == CopyMark ? 2 : name == "CHANGELOG.md" ? 1 : 0).ToList(); // En dernier, ce qui dit que c'est fait : une copie coupee est reproposee.
         try
         {
             foreach (var name in files)

@@ -37,7 +37,7 @@ $wpf = "-r:$fw\WPF\PresentationFramework.dll -r:$fw\WPF\PresentationCore.dll -r:
 Invoke-Csc 'vodka-launcher.exe (faux)' "-nologo -target:winexe -win32manifest:`"$f\FakeVodka.manifest`" -r:System.dll -r:System.Drawing.dll -r:System.Windows.Forms.dll -out:`"$bin\vodka-launcher.exe`" `"$f\FakeVodka.cs`""
 Invoke-Csc 'idle.exe (faux vodka.exe / larp.exe)' "-nologo -target:winexe -out:`"$bin\idle.exe`" `"$f\Idle.cs`""
 Invoke-Csc 'Mock Launcher.exe' "-nologo -langversion:latest -target:winexe -win32manifest:Scarlett.manifest $wpf -r:System.dll -r:System.Core.dll -r:System.Web.Extensions.dll -out:`"$bin\Mock Launcher.exe`" `"$f\MockLauncher.cs`" VodkaHost.cs"
-Invoke-Csc 'Tests.exe' "-nologo -langversion:latest -target:exe -win32manifest:Scarlett.manifest $wpf -r:$fw\WPF\UIAutomationClient.dll -r:$fw\WPF\UIAutomationTypes.dll -r:System.dll -r:System.Core.dll -r:System.Web.Extensions.dll -out:`"$bin\Tests.exe`" `"$r\Tests.cs`""
+Invoke-Csc 'Tests.exe' "-nologo -langversion:latest -target:exe -win32manifest:Scarlett.manifest $wpf -r:$fw\WPF\UIAutomationClient.dll -r:$fw\WPF\UIAutomationTypes.dll -r:System.dll -r:System.Core.dll -r:System.Web.Extensions.dll -r:System.IO.Compression.dll -out:`"$bin\Tests.exe`" `"$r\Tests.cs`""
 
 # Memes sources et memes references que le launcher, avec un autre point d'entree.
 if (-not $ToolsOnly) {

@@ -41,12 +41,22 @@ static class NavigationTests
         Is("larp a mettre a jour", EngineStatuses.Larp(false, true, true, false, true, false), EngineStatus.UpdateAvailable);
         Is("larp a jour", EngineStatuses.Larp(false, true, true, false, true, true), EngineStatus.UpToDate);
 
-        Is("VODKA absent", EngineStatuses.Vodka(running: false, embedded: false, launcherOpen: false, installed: false, versionKnown: false, needsUpdate: false), EngineStatus.NotInstalled);
-        Is("VODKA en jeu", EngineStatuses.Vodka(true, true, true, true, true, false), EngineStatus.Playing);
-        Is("VODKA integre", EngineStatuses.Vodka(false, true, true, true, true, false), EngineStatus.SessionOpen);
-        Is("VODKA dans sa fenetre", EngineStatuses.Vodka(false, false, true, true, true, false), EngineStatus.OwnWindow);
-        Is("version de VODKA illisible", EngineStatuses.Vodka(false, false, false, true, false, false), EngineStatus.UnknownVersion);
-        Is("VODKA plus ancien", EngineStatuses.Vodka(false, false, false, true, true, true), EngineStatus.UpdateAvailable);
-        Is("derniere version de VODKA", EngineStatuses.Vodka(false, false, false, true, true, false), EngineStatus.Final);
+        const VodkaOffer none = VodkaOffer.None;
+        Is("VODKA absent", EngineStatuses.Vodka(running: false, embedded: false, launcherOpen: false, installed: false, offer: none, scarlettCopy: false), EngineStatus.NotInstalled);
+        Is("VODKA en jeu", EngineStatuses.Vodka(true, true, true, true, none, true), EngineStatus.Playing);
+        Is("VODKA integre", EngineStatuses.Vodka(false, true, true, true, none, true), EngineStatus.SessionOpen);
+        Is("VODKA dans sa fenetre", EngineStatuses.Vodka(false, false, true, true, VodkaOffer.SelfUpdating, false), EngineStatus.OwnWindow);
+        Is("version de VODKA illisible ou plus recente", EngineStatuses.Vodka(false, false, false, true, none, false), EngineStatus.UnknownVersion);
+        Is("VODKA plus ancien", EngineStatuses.Vodka(false, false, false, true, VodkaOffer.Older, false), EngineStatus.UpdateAvailable);
+        Is("VODKA officiel", EngineStatuses.Vodka(false, false, false, true, VodkaOffer.SelfUpdating, false), EngineStatus.ReplaceAvailable);
+        Is("VODKA de Scarlett", EngineStatuses.Vodka(false, false, false, true, none, true), EngineStatus.Final);
+
+        Is("0.9.1 : a mettre a jour", Vodka.OfferFor("v0.9.1", false), VodkaOffer.Older);
+        Is("0.9.2-rc.1 : a mettre a jour", Vodka.OfferFor("v0.9.2-rc.1", false), VodkaOffer.Older);
+        Is("remplacement coupe avant la fin : repropose", Vodka.OfferFor("v0.9.1", true), VodkaOffer.Older);
+        Is("0.9.2 officielle : a remplacer", Vodka.OfferFor("v0.9.2", false), VodkaOffer.SelfUpdating);
+        Is("0.9.2 de Scarlett : rien a proposer", Vodka.OfferFor("v0.9.2", true), none);
+        Is("version plus recente : on n'y touche pas", Vodka.OfferFor("v0.9.3", false), none);
+        Is("version illisible : on n'y touche pas", Vodka.OfferFor("", false), none);
     }
 }

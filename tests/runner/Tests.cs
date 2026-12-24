@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -73,6 +74,8 @@ class Bench : IDisposable
     public Process App; public IntPtr Main;
     readonly string id;
     // Windows ramene une fenetre agrandie sur un ecran : autorise seulement dans les scenarios M.
+    public volatile string Answer; public volatile int Asked; // bouton a choisir dans la prochaine fenetre de question, et questions vues
+    public string ZipPlan; // « adresse|empreinte|taille » du ZIP de VODKA servi par le banc
     volatile bool stopWatch; public volatile bool MayBeOnScreen; Thread watch; volatile string abort;
 
     public string VodkaDir => Path.Combine(TestHome, "Local", "VODKA");
@@ -107,6 +110,7 @@ class Bench : IDisposable
             File.Copy(Path.Combine(Bin, "idle.exe"), Path.Combine(VodkaDir, "vodka.exe"));
             File.Copy(Path.Combine(Bin, "vodka-launcher.exe"), Path.Combine(VodkaDir, "vodka-launcher.exe"));
             File.WriteAllText(Path.Combine(VodkaDir, "CHANGELOG.md"), "# Changelog\r\n\r\n## " + File.ReadAllText(Path.Combine(Bin, "vodka-version.txt")).Trim() + " - test\r\n");
+            File.WriteAllText(Path.Combine(VodkaDir, "MODIFICATIONS.md"), "copie de Scarlett"); // sinon Scarlett propose de le remplacer
         }
         if (settings != null) foreach (var kv in settings) c[kv.Key] = kv.Value;
         File.WriteAllText(Json, new JavaScriptSerializer().Serialize(c), new UTF8Encoding(false));
@@ -144,7 +148,8 @@ class Bench : IDisposable
         var psi = new ProcessStartInfo(Path.Combine(Dir, "Scarlett Launcher.exe")) { UseShellExecute = false, WorkingDirectory = Dir };
         psi.EnvironmentVariables["SCARLETT_TEST_HOME"] = TestHome;
         psi.EnvironmentVariables["SCARLETT_TEST_GPU"] = "amd";
-        psi.EnvironmentVariables.Remove("SCARLETT_TEST_SHIFT");
+        psi.EnvironmentVariables.Remove("SCARLETT_TEST_SHIFT"); psi.EnvironmentVariables.Remove("SCARLETT_TEST_ZIP");
+        if (ZipPlan != null) psi.EnvironmentVariables["SCARLETT_TEST_ZIP"] = ZipPlan;
         if (shift) psi.EnvironmentVariables["SCARLETT_TEST_SHIFT"] = "1";
         App = Process.Start(psi); Main = IntPtr.Zero;
         Need("fenêtre principale ouverte", Until(() =>
@@ -180,6 +185,16 @@ class Bench : IDisposable
                     }
                     else if (h != Main && !Native.IsWindowEnabled(Main) && Native.Text(h) == "Scarlett Launcher" && seen.Add(h))
                     {
+                        Asked++;
+                        var answer = Answer; Answer = null;
+                        if (answer != null)
+                        {
+                            var wanted = new AndCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button), new PropertyCondition(AutomationElement.NameProperty, answer));
+                            AutomationElement button = null;
+                            for (int n = 0; n < 20 && button == null; n++) { Thread.Sleep(100); button = AutomationElement.FromHandle(h).FindFirst(TreeScope.Descendants, wanted); }
+                            if (button != null) { Invoke(button); continue; }
+                            Check("bouton « " + answer + " » dans la question", false, "absent");
+                        }
                         Note("fenêtre de question fermée par le banc");
                         Native.PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero);
                     }
@@ -683,6 +698,80 @@ static class Tests
         b.CloseApp();
     }
 
+    // VODKA officiel installe : sans la marque de la copie de Scarlett.
+    static string Mark(Bench b) => Path.Combine(b.VodkaDir, "MODIFICATIONS.md");
+    static void AddMods(Bench b)
+    {
+        File.Delete(Mark(b));
+        Directory.CreateDirectory(Path.Combine(b.VodkaDir, "mods")); File.WriteAllText(Path.Combine(b.VodkaDir, "mods", "a.asi"), "mon mod");
+    }
+
+    // Refus retenu, meme apres un redemarrage ; le lien permet de changer d'avis ; serveur injoignable : VODKA s'ouvre quand meme.
+    static void R1(Bench b)
+    {
+        if (Bench.Mock) { b.SkipIt("non imité par -Mock"); return; }
+        AddMods(b);
+        Launched(b, "accueil");
+        b.Check("pas de lien avant la première question", !b.Has("VodkaReplace"));
+        b.Answer = "Garder la mienne";
+        b.Click("VodkaCard"); var f = b.ExpectEmbedded("garder son VODKA");
+        b.Check("une question posée", b.Asked == 1, b.Asked + ""); b.Check("refus retenu", b.CfgIs("IgnoredVodka", "v" + File.ReadAllText(Path.Combine(Bench.Bin, "vodka-version.txt")).Trim()));
+        b.QuitFake(f); b.Expect("accueil", "VODKA fermé"); b.CloseApp();
+
+        Launched(b, "accueil");
+        b.Click("VodkaCard"); f = b.ExpectEmbedded("ouverture suivante");
+        b.Check("la question n'est pas reposée", b.Asked == 1, b.Asked + "");
+        b.QuitFake(f); b.Expect("accueil", "VODKA fermé");
+
+        b.Check("lien pour changer d'avis", b.Until(() => b.Has("VodkaReplace")));
+        b.Answer = "Remplacer"; b.Click("VodkaReplace");
+        b.Check("serveur injoignable : message", b.Until(() => b.TextOf("MenuNote").Contains("n'a pas été remplacé")), b.TextOf("MenuNote"));
+        b.Note(b.TextOf("MenuNote").Replace("\n", " / "));
+        b.Check("échec : VODKA intact", !File.Exists(Mark(b)) && File.Exists(Path.Combine(b.VodkaDir, "vodka-launcher.exe")));
+        b.Click("VodkaCard"); b.ExpectEmbedded("ouverture après l'échec");
+        b.Check("pas de nouvelle question après l'échec", b.Asked == 2, b.Asked + "");
+        b.CloseApp();
+    }
+
+    // Remplacement accepte, avec un vrai telechargement local.
+    static void R2(Bench b)
+    {
+        if (Bench.Mock) { b.SkipIt("non imité par -Mock"); return; }
+        AddMods(b);
+        var changelog = File.ReadAllText(Path.Combine(b.VodkaDir, "CHANGELOG.md"));
+        var m = new MemoryStream();
+        using (var z = new ZipArchive(m, ZipArchiveMode.Create, true))
+        {
+            void Add(string name, byte[] data) { using var s = z.CreateEntry(name).Open(); s.Write(data, 0, data.Length); }
+            Add("vodka.exe", File.ReadAllBytes(Path.Combine(Bench.Bin, "idle.exe")));
+            Add("vodka-launcher.exe", File.ReadAllBytes(Path.Combine(Bench.Bin, "vodka-launcher.exe")).Concat(new byte[16]).ToArray()); // meme programme, contenu different
+            Add("CHANGELOG.md", Encoding.UTF8.GetBytes(changelog)); Add("MODIFICATIONS.md", Encoding.UTF8.GetBytes("copie de Scarlett"));
+        }
+        var zip = m.ToArray();
+        using var sha = System.Security.Cryptography.SHA256.Create();
+        var server = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0); server.Start();
+        new Thread(() =>
+        {
+            try
+            {
+                using var c = server.AcceptTcpClient(); var s = c.GetStream(); s.Read(new byte[8192], 0, 8192);
+                var h = Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Length: {zip.Length}\r\nConnection: close\r\n\r\n"); s.Write(h, 0, h.Length); s.Write(zip, 0, zip.Length);
+            }
+            catch (System.Net.Sockets.SocketException) { }
+        }) { IsBackground = true }.Start();
+        b.ZipPlan = $"http://127.0.0.1:{((System.Net.IPEndPoint)server.LocalEndpoint).Port}/v.zip|{BitConverter.ToString(sha.ComputeHash(zip)).Replace("-", "").ToLowerInvariant()}|{zip.Length}";
+        Launched(b, "accueil");
+        b.Answer = "Remplacer";
+        b.Click("VodkaCard"); var f = b.ExpectEmbedded("remplacer puis ouvrir", 30000);
+        server.Stop();
+        b.Check("copie de Scarlett en place", File.Exists(Mark(b)) && new FileInfo(Path.Combine(b.VodkaDir, "vodka-launcher.exe")).Length == new FileInfo(Path.Combine(Bench.Bin, "vodka-launcher.exe")).Length + 16);
+        b.Check("mod gardé", File.ReadAllText(Path.Combine(b.VodkaDir, "mods", "a.asi")) == "mon mod");
+        b.QuitFake(f); b.Expect("accueil", "VODKA fermé");
+        b.Check("plus rien à proposer", !b.Has("VodkaReplace"));
+        b.Click("VodkaCard"); b.ExpectEmbedded("ouverture suivante"); b.Check("une seule question en tout", b.Asked == 1, b.Asked + "");
+        b.CloseApp();
+    }
+
     static Dictionary<string, object> S(string k, object v) => new() { [k] = v };
 
     [STAThread]
@@ -711,6 +800,7 @@ static class Tests
             ("E5", () => new Bench("E5", true, true, S("Engine", "larp")), E5), ("E6", () => new Bench("E6", true, true), E6), ("E7", () => new Bench("E7", true, true), E7),
             ("F", () => new Bench("F", false, true), F), ("F2", () => new Bench("F2", false, true), F2), ("G", () => new Bench("G", true, true), G),
             ("G2", () => new Bench("G2", true, true), G2), ("H1", () => new Bench("H1", true, false, S("Engine", "vodka")), H1), ("H2", () => new Bench("H2", false, true), H2), ("H3", () => new Bench("H3", false, true), H3),
+            ("R1", () => new Bench("R1", false, true), R1), ("R2", () => new Bench("R2", false, true), R2),
         };
         var chosen = all.Where(s => only.Count == 0 || only.Any(o => s.id.StartsWith(o, StringComparison.OrdinalIgnoreCase))).ToList();
         if (chosen.Count == 0) { Console.WriteLine("Scénario inconnu. Disponibles : " + string.Join(" ", all.Select(s => s.id))); return 2; }

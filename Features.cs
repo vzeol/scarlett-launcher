@@ -1109,7 +1109,7 @@ public partial class MainWin
     // Une seule fois, au lancement : nouvelle version du launcher, puis de larp. Jamais de recherche en fond.
     async Task StartupNotices()
     {
-        if (Program.Capturing || Running || busy || MenuLocked) return;
+        if (Program.Capturing || Running || busy || MenuLocked || askOpen) return;
         if (SelfUpdate.IsNewer(selfInfo) && !selfBusy && cfg.IgnoredSelf != selfInfo.Tag)
         {
             var r = Ask("Nouvelle version du launcher", $"La version {selfInfo.Tag} est disponible (tu as la v{V(SelfUpdate.Current)}).\n\nCe qui change :\n{SelfNotes()}\n\nÇa prend quelques secondes : le launcher se ferme et se rouvre tout seul.",
