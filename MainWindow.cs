@@ -28,7 +28,7 @@ public static class Program
         AppDomain.CurrentDomain.UnhandledException += (s, e) =>
         {
             try { File.AppendAllText(Path.Combine(Config.Dir, "crash.log"), $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}  v{SelfUpdate.VersionText}\r\n{e.ExceptionObject}\r\n\r\n"); } catch { }
-            VodkaHost.ReleaseOnCrash();
+            EngineHost.ReleaseOnCrash();
         };
         // Mode verification : --capture <dossier> enregistre chaque page en PNG puis quitte.
         if (args.Length == 2 && args[0] == "--capture")
@@ -45,7 +45,8 @@ public static class Program
                     w.ShowPage(page);
                     await Task.Delay(600);
                     w.Capture(Png(page.ToString()));
-                    if (page == Page.Upd) { w.CaptureVersionList(Png("UpdVersions")); w.CaptureAsk(Png("Ask")); w.CaptureVodkaAsk(Png("AskVodka"), VodkaOffer.SelfUpdating, "v0.9.2"); w.CaptureVodkaAsk(Png("AskVodkaOlder"), VodkaOffer.Older, "v0.9.1"); w.CaptureCrashAsk(Png("CrashNvidia12"), "nvidia", 12); w.CaptureCrashAsk(Png("CrashNvidia8"), "nvidia", 8); w.CaptureCrashAsk(Png("CrashAmd16"), "amd", 16); }
+                    if (page == Page.Home) { w.ToggleOthers(); await Task.Delay(300); w.Capture(Png("HomeOthers")); w.ToggleOthers(); }
+                    if (page == Page.Upd) { w.CaptureVersionList(Png("UpdVersions")); w.CaptureAsk(Png("Ask")); w.CaptureSaveAsk(Png("AskSave")); w.CaptureVodkaAsk(Png("AskVodka"), VodkaOffer.SelfUpdating, "v0.9.2"); w.CaptureVodkaAsk(Png("AskVodkaOlder"), VodkaOffer.Older, "v0.9.1"); }
                 }
                 // Petites fenetres et mises a l'echelle de Windows : un ecran 1920x1080 a 150 % n'offre que 1280x720 a la fenetre.
                 foreach (var (width, height, scale) in new[] { (780, 900, 1.0), (780, 820, 1.25), (780, 700, 1.5), (540, 600, 1.0), (540, 1000, 1.0), (1280, 700, 1.0) })
@@ -57,10 +58,7 @@ public static class Program
                         w.Capture(Png($"{page}-{width}x{height}-{scale * 100:0}"), scale);
                     }
                 w.Width = 780; w.Height = 900;
-                w.OpenTroubleshooting();
-                await Task.Delay(300);
-                w.Capture(Png("Troubleshoot"));
-                foreach (var tab in new[] { Tab.Game, Tab.Launcher, Tab.Scarlett })
+                foreach (var tab in new[] { Tab.Launcher, Tab.Scarlett })
                 {
                     w.Height = 600;
                     w.ShowPage(Page.Set);
@@ -89,7 +87,7 @@ public static class Program
         }
         SelfUpdate.CleanupOld();
         using var mutex = new Mutex(true, "Scarlett-Launcher-" + Config.Dir.ToLowerInvariant().Replace('\\', '_').Replace(':', '_'), out bool first); // un par dossier : une copie portable ailleurs peut tourner en meme temps
-        // Deja ouvert (souvent range a cote de l'heure pendant VODKA) : on ramene sa fenetre au lieu d'un message.
+        // Deja ouvert (souvent range a cote de l'heure pendant un autre moteur) : on ramene sa fenetre au lieu d'un message.
         var showName = "Scarlett-Show-" + Config.Dir.ToLowerInvariant().Replace('\\', '_').Replace(':', '_');
         if (!first)
         {
@@ -207,9 +205,9 @@ public partial class MainWin : Window
         <Image x:Name='TitleIcon' Width='18' Height='18' Margin='0,0,8,0'/>
         <TextBlock Text='Scarlett Launcher' Foreground='#9A93A8' FontSize='13'/>
       </StackPanel>
-      <StackPanel x:Name='VodkaNav' Orientation='Horizontal' HorizontalAlignment='Center' VerticalAlignment='Center' Visibility='Collapsed'>
-        <Button x:Name='VodkaBack' Style='{StaticResource Btn}' Content='←  Retour au menu' Padding='12,5'/>
-        <Button x:Name='VodkaSeparate' Style='{StaticResource Link}' Content='Ouvrir séparément' Margin='20,0,0,0'/>
+      <StackPanel x:Name='EngineNav' Orientation='Horizontal' HorizontalAlignment='Center' VerticalAlignment='Center' Visibility='Collapsed'>
+        <Button x:Name='EngineBack' Style='{StaticResource Btn}' Content='←  Retour au menu' Padding='12,5'/>
+        <Button x:Name='EngineSeparate' Style='{StaticResource Link}' Content='Ouvrir séparément' Margin='20,0,0,0'/>
       </StackPanel>
       <StackPanel Orientation='Horizontal' HorizontalAlignment='Right'>
         <Button x:Name='MinBtn' Style='{StaticResource Link}' Width='44' FontSize='15' Content='–'/>
@@ -223,10 +221,14 @@ public partial class MainWin : Window
       <StackPanel VerticalAlignment='Center'>
         <TextBlock Style='{StaticResource Logo}'/>
         <TextBlock x:Name='PcLine' Foreground='#9A93A8' FontSize='13' HorizontalAlignment='Center' TextAlignment='Center' Margin='0,0,0,20'/>
-        <WrapPanel HorizontalAlignment='Center'>
+        <WrapPanel x:Name='Cards' HorizontalAlignment='Center'>
+          <Button x:Name='WingVinCard' Style='{StaticResource Card}'/>
           <Button x:Name='LarpCard' Style='{StaticResource Card}'/>
+          <Button x:Name='SuspectCard' Style='{StaticResource Card}'/>
           <Button x:Name='VodkaCard' Style='{StaticResource Card}'/>
         </WrapPanel>
+        <Button x:Name='OthersBtn' Style='{StaticResource Link}' FontSize='12.5' HorizontalAlignment='Center' Margin='0,0,0,10' Visibility='Collapsed'/>
+        <WrapPanel x:Name='OtherCards' HorizontalAlignment='Center' Visibility='Collapsed'/>
         <Button x:Name='VodkaReplace' Style='{StaticResource Link}' FontSize='12.5' HorizontalAlignment='Center' Margin='0,2,0,8' Visibility='Collapsed'/>
         <StackPanel HorizontalAlignment='Center' Margin='0,4,0,0'>
           <CheckBox x:Name='RememberChk' FocusVisualStyle='{StaticResource Focus}' Foreground='#C9C2D6' FontSize='12.5' Margin='0,0,0,6' Content='Retenir mon choix (ouvrir directement la prochaine fois)'
@@ -235,8 +237,7 @@ public partial class MainWin : Window
         </StackPanel>
         <ProgressBar x:Name='MenuBar' Height='6' Width='440' Maximum='100' Margin='0,18,0,0' BorderThickness='0' Background='#2A2436' Foreground='#FF4F8B' Visibility='Collapsed'/>
         <TextBlock x:Name='MenuNote' FontSize='13' HorizontalAlignment='Center' TextAlignment='Center' MaxWidth='560' Margin='0,14,0,0' Visibility='Collapsed'/>
-        <Button x:Name='MenuZip' Style='{StaticResource Btn}' Content='Télécharger le ZIP de VODKA' Padding='14,6' HorizontalAlignment='Center' Margin='0,10,0,0' Visibility='Collapsed'/>
-        <Border x:Name='SpecCard' Background='#1A1622' CornerRadius='10' Padding='18,12' Margin='0,20,0,0' HorizontalAlignment='Center'/>
+        <Button x:Name='MenuManual' Style='{StaticResource Btn}' Padding='14,6' HorizontalAlignment='Center' Margin='0,10,0,0' Visibility='Collapsed'/>
       </StackPanel>
     </ScrollViewer>
 
@@ -257,7 +258,7 @@ public partial class MainWin : Window
               <GradientStop Color='#FF4F8B' Offset='0'/><GradientStop Color='#FF7A5C' Offset='1'/></LinearGradientBrush></Button.Background>
           </Button>
           <TextBlock x:Name='Status' Foreground='#9A93A8' FontSize='13' HorizontalAlignment='Center' TextAlignment='Center' TextWrapping='Wrap' Margin='0,14,0,0' MaxWidth='440'/>
-          <Button x:Name='CrashBtn' Style='{StaticResource Btn}' Content='Voir le diagnostic' Visibility='Collapsed'
+          <Button x:Name='CrashBtn' Style='{StaticResource Btn}' Content='Voir le journal' Visibility='Collapsed'
                   HorizontalAlignment='Center' Margin='0,10,0,0'/>
           <TextBlock Foreground='#6F6880' FontSize='12' HorizontalAlignment='Center' TextAlignment='Center' Margin='0,10,0,0' MaxWidth='440' TextWrapping='Wrap' Text='En jeu, appuie sur F10 pour ouvrir le menu de larp : graphismes, touches du clavier, manette et plus.'/>
         </StackPanel>
@@ -272,7 +273,7 @@ public partial class MainWin : Window
       <Button x:Name='SetBtn' Grid.Column='2' Style='{StaticResource Link}' Content='Réglages ⚙'/>
     </Grid>
 
-    <Border x:Name='VodkaPage' Grid.Row='1' Visibility='Collapsed'/>
+    <Border x:Name='EnginePage' Grid.Row='1' Visibility='Collapsed'/>
 
     <!-- Mise a jour -->
     <Grid x:Name='Upd' Grid.Row='1' Margin='28,14,28,20' Visibility='Collapsed'>
@@ -347,29 +348,9 @@ public partial class MainWin : Window
     Ops.LogState log = new();
     readonly Dictionary<string, List<RadioButton>> groups = new();
     readonly Dictionary<string, CheckBox> switches = new();
-    readonly Dictionary<string, TextBlock> helps = new();
     CpuInfo cpu;
-    TextBlock cpuLine;
-
-    // Textes d'aide de la section Performance, selon le processeur et la carte detectes.
-    void RefreshPerfHelp()
-    {
-        if (cpuLine == null || cpu == null) return;
-        cpuLine.Text = $"Ton processeur : {cpu.Name}  ·  {cpu.Cores} cœurs, {cpu.Threads} threads";
-        var orange = new SolidColorBrush(Color.FromRgb(0xFF, 0xB4, 0x54));
-        var muted = new SolidColorBrush(Color.FromRgb(0x9A, 0x93, 0xA8));
-
-        var hc = helps["cores"];
-        if (cpu.CoresTitleOk) { hc.Text = $"Conseillé avec tes {cpu.Cores} cœurs : chaque cœur de la console a le sien, plus d'images par seconde."; hc.Foreground = muted; }
-        else { hc.Text = $"Déconseillé : il faut au moins 8 cœurs, ton processeur en a {cpu.Cores}. larp répartit mieux le jeu tout seul."; hc.Foreground = cfg.CoresTitle ? orange : muted; }
-
-        var hf = helps["fast"];
-        if (Vendor == "amd") { hf.Text = $"Déconseillé sur carte AMD : larp se limite exprès à 8 threads car le compilateur du pilote AMD peut planter avec plus. Si tu l'actives quand même : {cpu.FastThreads} threads."; hf.Foreground = cfg.FastCompile ? orange : muted; }
-        else if (!CpuInfo.FastCompileOk(Vendor, cpu)) { hf.Text = $"Peu utile avec {cpu.Threads} threads : le gain est faible et le jeu peut ramer pendant la compilation."; hf.Foreground = muted; }
-        else { hf.Text = $"Conseillé : compile les shaders avec {cpu.FastThreads} threads au lieu de 8, moins d'attente au premier lancement."; hf.Foreground = muted; }
-    }
-    TextBlock gameLine, gameCheck, rootLine, presetDesc, gpuLine, gameNote;
-    StackPanel launcherPanel, scarlettPanel, gamePanel, hardwarePanel, f10Panel;
+    TextBlock gameLine, gameCheck, rootLine, gpuLine;
+    StackPanel launcherPanel, scarlettPanel, startPanel;
     TextBlock selfLine;
     Button selfAction;
     SelfUpdate.Info selfInfo;
@@ -405,10 +386,10 @@ public partial class MainWin : Window
     async Task OnSelfUpdate(bool confirmed = false)
     {
         if (selfBusy) return;
-        // Pas pendant l'installation de VODKA : la mise a jour ferme le launcher et la couperait.
-        if (vodkaInstalling) { MenuSay("Attends la fin de l'installation de VODKA pour mettre à jour le launcher."); return; }
+        // Pas pendant l'installation d'un moteur : la mise a jour ferme le launcher et la couperait.
+        if (guestInstalling) { MenuSay("Attends la fin de l'installation pour mettre à jour le launcher."); return; }
         if (!SelfUpdate.IsNewer(selfInfo)) { selfLine.Text = "Vérification…"; await CheckSelf(); if (!SelfUpdate.IsNewer(selfInfo)) return; }
-        if (vodkaInstalling) return; // l'installation de VODKA a pu commencer pendant la verification
+        if (guestInstalling) return; // une installation a pu commencer pendant la verification
         if (!confirmed && Ask("Mettre à jour le launcher ?", $"Version {selfInfo.Tag}.\n\n{SelfNotes()}\n\nIl se fermera et se rouvrira tout seul. Le jeu, s'il tourne, n'est pas touché.",
                 "Mettre à jour", "Annuler") != 0) return;
         selfBusy = true; RefreshSelf();
@@ -442,9 +423,8 @@ public partial class MainWin : Window
         (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
 
     string Vendor => cfg.Gpu == "auto" ? gpu.Vendor : cfg.Gpu;
-    string UpscalerName => Vendor == "nvidia" ? "DLSS" : "FSR";
     string Root => Config.Abs(cfg.VersionsRoot);
-    bool Running => !Ops.Preparing && (Ops.Larps().Length > 0 || (gameProc != null && !gameProc.HasExited));
+    bool Running => Ops.Larps().Length > 0 || (gameProc != null && !gameProc.HasExited);
 
     public MainWin()
     {
@@ -470,34 +450,28 @@ public partial class MainWin : Window
         F<Button>("SetBtn").Click += (s, e) => OpenSettings();
         F<Button>("LogsBtn").Click += (s, e) => Open(Page.Journal);
         foreach (var n in new[] { "SetBack", "UpdBack", "JrnBack" }) F<Button>(n).Click += (s, e) => Back();
-        foreach (var n in new[] { "LarpBack", "VodkaBack" }) F<Button>(n).Click += (s, e) => Show(Page.Home);
+        foreach (var n in new[] { "LarpBack", "EngineBack" }) F<Button>(n).Click += (s, e) => Show(Page.Home);
         F<Button>("PlayBtn").Click += async (s, e) => await OnPlay();
         F<Button>("UpdPill").Click += (s, e) => OnUpdPill();
         F<Button>("UpdInstall").Click += async (s, e) => await OnInstall();
         F<Button>("UpdDetailsBtn").Click += (s, e) => SetDetails(!detailsOpen);
         F<Button>("VerBtn").Click += (s, e) => ShowVersionMenu();
-        F<Button>("VodkaSeparate").Click += (s, e) => { if (vodkaHost?.Responding == true) { LeaveVodka(); ToTray(); } };
-        Closing += OnClosingVodka;
-        Activated += (s, e) => Dispatcher.BeginInvoke(new Action(() => { if (nav.Current == Page.VodkaPage) vodkaHost?.FocusWindow(); }), DispatcherPriority.Input);
+        F<Button>("EngineSeparate").Click += (s, e) => { if (host?.Responding == true) { LeaveGuest(); ToTray(); } };
+        Closing += OnClosingGuest;
+        Activated += (s, e) => Dispatcher.BeginInvoke(new Action(() => { if (nav.Current == Page.EnginePage) host?.FocusWindow(); }), DispatcherPriority.Input);
 
         cfg = Config.Load();
         gpuAdapters = GpuInfo.DetectAll();
         gpu = SelectGpu(cfg.Gpu);
         cpu = CpuInfo.Detect();
         LoadInstalls();
-        // Premier lancement : options de performance selon le processeur et la carte de la personne,
-        // sauf si une installation existante a deja ses reglages (repris juste apres).
-        if (cfg.IsNew) cpu.ApplyRecommended(cfg, Vendor);
-        if (cur != null && !cfg.Imported) { Ops.ImportFrom(cur, cfg); cfg.Imported = true; }
         if (Ops.CheckGame(cfg.GameExe) != null)
             foreach (var i in installs.Prepend(cur).Where(i => i != null))
             {
                 var g = Ops.GameDirOf(i);
                 if (g != null && Ops.CheckGame(g) == null) { cfg.GameExe = g; break; }
             }
-        if (cur != null) Ops.ReadGraphicsInto(cur, cfg);
-        if (cfg.Preset == "") AutoPresetIfNew();
-        MigrateOldPresets();
+        ChooseStart();
         SeedWarmedModes();
         cfg.Save();
         InitWindow();
@@ -506,7 +480,7 @@ public partial class MainWin : Window
         BuildMenu();
         BuildSettings();
         BuildExtras();
-        BuildTroubleshooting();
+        F<Button>("CrashBtn").Click += (s, e) => Open(Page.Journal);
         BuildVersionPicker();
         RefreshSelf();
         RefreshAll();
@@ -518,23 +492,27 @@ public partial class MainWin : Window
             if (Program.Capturing) { }
             // Maj enfoncee au demarrage : on reste sur l'accueil commun, meme si un choix est retenu.
             else if (ShiftHeld) { }
-            // Choix VODKA retenu : Scarlett cherche d'abord sa propre mise a jour, avant d'ouvrir VODKA
-            // (jamais pendant une partie). Une mise a jour le redemarre, et VODKA s'ouvre ensuite.
-            // (VODKA desinstalle entre-temps : on reste sur l'accueil plutot que de le retelecharger sans clic.)
-            // VODKA n'a pas besoin d'une version de larp : ce cas passe avant l'installation de larp.
-            else if (cfg.Engine == "vodka" && Vodka.Installed)
+            // Un autre moteur retenu : Scarlett cherche d'abord sa propre mise a jour, avant de l'ouvrir
+            // (jamais pendant une partie). Une mise a jour le redemarre, et le moteur s'ouvre ensuite.
+            // (Desinstalle entre-temps : on reste sur l'accueil plutot que de le retelecharger sans clic.)
+            // Il n'a pas besoin d'une version de larp : ce cas passe avant l'installation de larp.
+            else if (Guests.FirstOrDefault(g => g.Id == cfg.Engine && g.Installed) is GuestEngine kept)
             {
                 await CheckSelf(); await MaybeAutoUpdate(); if (selfBusy) return;
                 // On reste sur l'accueil si une mise a jour du launcher attend un clic (sauf si elle a ete ignoree),
                 // ou si la personne a deja ouvert autre chose pendant la verification.
                 bool waiting = SelfUpdate.IsNewer(selfInfo) && cfg.IgnoredSelf != selfInfo.Tag;
-                if (!waiting && !userChose && !vodkaInstalling) OpenVodka(true, byUser: false);
+                if (!waiting && !userChose && !guestInstalling)
+                {
+                    if (kept is SelfUpdatingEngine engine) OpenSelfUpdating(engine, true, byUser: false);
+                    else OpenVodka(true, byUser: false);
+                }
                 await CheckUpdates();
                 return;
             }
             // Choix larp retenu : sa page, ou son installation s'il manque quelque chose.
             else if (cfg.Engine == "larp") EnterLarp();
-            // Sinon l'accueil commun, meme sans larp installe (un joueur NVIDIA peut n'avoir besoin que de VODKA).
+            // Sinon l'accueil commun, meme sans larp installe (un joueur NVIDIA peut n'avoir besoin que de Suspect).
             await CheckSelf(); await MaybeAutoUpdate(); await CheckUpdates(); await StartupNotices(); };
     }
 
@@ -545,36 +523,24 @@ public partial class MainWin : Window
         cfg.Current = cur?.Folder ?? "";
     }
 
-    Tab tab = Tab.Game;
+    Tab tab = Tab.Launcher;
     public void ShowTab(Tab id)
     {
         tab = id;
         SetPills("tab", id.ToString());
-        EndCapture(null);
-        gamePanel.Visibility = id == Tab.Game ? Visibility.Visible : Visibility.Collapsed;
-        keysPanel.Visibility = id == Tab.Keys ? Visibility.Visible : Visibility.Collapsed;
         launcherPanel.Visibility = id == Tab.Launcher ? Visibility.Visible : Visibility.Collapsed;
         scarlettPanel.Visibility = id == Tab.Scarlett ? Visibility.Visible : Visibility.Collapsed;
-        hardwarePanel.Visibility = id == Tab.Hardware ? Visibility.Visible : Visibility.Collapsed;
         SetTabDesc(id);
-        if (id == Tab.Game) RebuildGame();
-        if (id == Tab.Keys) RebuildKeys();
-        if (id == Tab.Hardware) { hardwareStatus.Text = ""; RefreshSupportTab(); }
+        if (id == Tab.Launcher) RefreshStartOptions(); // options.ini a pu etre modifie a la main
     }
 
     TextBlock tabDesc;
     void SetTabDesc(Tab id)
     {
         if (tabDesc == null) return;
-        tabDesc.Text = id == Tab.Game
-            ? "Ce que tu vois : qualité de l'image, fluidité et affichage. Les mêmes réglages que le menu F10 en jeu, qui permet aussi de changer les touches, la manette et le reste en jouant."
-            : id == Tab.Keys
-            ? "Les touches du clavier et de la souris, et la caméra à la souris. Les mêmes que F10 → Controls en jeu ; elles changent au prochain démarrage du jeu. Les boutons de la manette, eux, ne se changent pas."
-            : id == Tab.Hardware
-            ? "Retrouve les solutions du guide larp et les réglages conseillés pour ton matériel."
-            : id == Tab.Scarlett
-            ? "Les réglages de Scarlett, valables avec larp comme avec VODKA : carte graphique, mises à jour du launcher, raccourci et Discord."
-            : "Ce qui fait marcher larp sur ton PC : emplacement du jeu, versions, manette, performance, sauvegardes et stockage.";
+        tabDesc.Text = id == Tab.Scarlett
+            ? "Les réglages de Scarlett, valables avec tous les moteurs : carte graphique, mises à jour du launcher, raccourci et Discord."
+            : "Ce qui fait marcher larp sur ton PC : emplacement du jeu, versions, console, sauvegardes et stockage. La qualité de l'image et les touches se règlent dans le jeu, avec F10.";
     }
 
     public void ShowPage(Page p) => Show(p);
@@ -599,14 +565,14 @@ public partial class MainWin : Window
     }
 
     // ---------------- Page de larp
-    void RefreshAll() { RefreshHome(); RefreshSettings(); RebuildGame(); }
+    void RefreshAll() { RefreshHome(); RefreshSettings(); }
 
     void RefreshHome() { RefreshMenu(); RefreshLarp(); }
 
     void RefreshLarp()
     {
         var console = cfg.SeriesS ? "Xbox Series S" : "Xbox Series X";
-        F<TextBlock>("SubLine").Text = $"{gpu.Name}  ·  {console}  ·  {PresetLabel(cfg.Preset)}";
+        F<TextBlock>("SubLine").Text = $"{gpu.Name}  ·  {console}";
         F<TextBlock>("VerPill").Text = cur == null ? "Aucune version installée" : cur.Label + CurKind() + "   ▾";
         RefreshUpdPill();
         RefreshPlay();
@@ -634,10 +600,9 @@ public partial class MainWin : Window
         var err = Ops.CheckGame(cfg.GameExe);
         if (err != null) { play.Content = "Choisir le jeu"; st.Text = err; st.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x6B)); return; }
         play.Content = "▶  Jouer";
-        var crash = CurrentCrash;
-        if (crash != null)
+        if (failedExit != null && failedDir == cur.Dir)
         {
-            st.Text = "Dernier lancement : " + Help[crash.Kind].title.Substring(0, 1).ToLowerInvariant() + Help[crash.Kind].title.Substring(1);
+            st.Text = failedExit;
             st.Foreground = BadBrush;
             F<Button>("CrashBtn").Visibility = Visibility.Visible;
             return;
@@ -651,7 +616,7 @@ public partial class MainWin : Window
     TextBlock freezeNote;
     void Freeze(bool r)
     {
-        foreach (var p in new FrameworkElement[] { gamePanel, keysPanel, launcherPanel, scarlettPanel, F<Button>("VerBtn"), F<StackPanel>("UpdHead") })
+        foreach (var p in new FrameworkElement[] { launcherPanel, scarlettPanel, F<Button>("VerBtn"), F<StackPanel>("UpdHead") })
             if (p != null) { p.IsEnabled = !r; p.Opacity = r ? 0.5 : 1; }
         if (r || !busy) F<Button>("UpdInstall").IsEnabled = !r;
         if (freezeNote != null) freezeNote.Visibility = r ? Visibility.Visible : Visibility.Collapsed;
@@ -660,30 +625,21 @@ public partial class MainWin : Window
         ToolTipService.SetShowOnDisabled(vb, true);
     }
 
-    int menuTicks;
+    int menuTicks, guestTicks;
     void Tick()
     {
         bool r = Running;
         if (r || r != wasRunning) RefreshPlay();
-        if (r != wasRunning) { OnRunningChanged(r); wasRunning = r; RefreshSettings(); RebuildGame(); RebuildKeys(); Freeze(r); }
-        VodkaWindowTick();
-        VodkaTick(r);
+        if (r != wasRunning) { OnRunningChanged(r); wasRunning = r; RefreshSettings(); RefreshPlay(); Freeze(r); }
+        EngineWindowTick();
+        if (guestTicks++ % 3 == 0) { TrayTick(); VodkaPresenceTick(r); }
         if (nav.Current == Page.Home && !MenuLocked && ++menuTicks % 2 == 0) RefreshCards();
         if (F<FrameworkElement>("Journal").Visibility == Visibility.Visible && r) RefreshJournal(false);
-        if (!r) _ = CollectCrash();
-        if (!r && pendingProposal != null && !askOpen && !busy && !MenuLocked) { var c = pendingProposal; pendingProposal = null; _ = ProposeCrashFix(c); }
     }
 
     async Task OnPlay()
     {
-        if (nvProfileBusy) return;
-        if (!Running && Vodka.GameOpen) { Error("Le jeu tourne déjà avec VODKA : ferme-le avant de lancer larp."); return; }
-        if (!Running)
-        {
-            crashAsked = false;
-            await CollectCrash();
-            if (crashAsked) return; // la fenetre apres crash vient de s'afficher : on ne lance pas dans la foulee
-        }
+        if (!Running && Guests.FirstOrDefault(g => g.GameOpen) is GuestEngine other) { Error($"Le jeu tourne déjà avec {other.Name} : ferme-le avant de lancer larp."); return; }
         if (Running)
         {
             await CloseGameNicely();
@@ -700,25 +656,24 @@ public partial class MainWin : Window
         try
         {
             AutoBackup();
-            // Retour de VODKA : sa sauvegarde revient si elle est plus recente. Si la copie echoue, l'ancienne
+            // Retour d'un autre moteur : sa sauvegarde revient si elle est plus recente. Si la copie echoue, l'ancienne
             // est restee en place (echange par renommage) : on demande avant de lancer quand meme.
-            if (!CarrySavesFromVodka()) return;
+            if (!CarrySavesToLarp()) return;
             Ops.WriteGameDir(cur, cfg.GameExe);
-            Ops.WriteEnvBlock(cur, cfg);
-            Ops.ApplyGraphics(cur, cfg, Vendor);
-            ApplyPresetExtras();
+            Ops.RemoveOldOptions(cur);
+            ChooseStart();
+            Ops.WriteStartSettings(cur, cfg.Preset, Vendor); // une seule fois : ensuite, l'image appartient au joueur (F10)
             ArchiveLastSession(cur);
             log = new Ops.LogState { After = DateTime.Now.AddSeconds(-2) };
             launchKey = ModeKey; launchedAt = DateTime.Now;
-            var run = new LarpRun(cur, Vendor);
-            bool useTest = string.Equals(queuedRepairDir, cur.Dir, StringComparison.OrdinalIgnoreCase);
-            gameProc = Ops.Launch(cur, cfg.SeriesS, run, useTest ? queuedRepair : default);
+            closedByPlayer = false; failedExit = null;
+            gameProc = Ops.Launch(cur, cfg.SeriesS);
+            WatchLaunch(gameProc);
+            // Tout de suite, sans attendre la seconde suivante : larp peut s'arreter avant.
+            wasRunning = true; OnRunningChanged(true); Freeze(true);
             cfg.LastEngine = "larp"; cfg.Save();
-            lastRun = run;
-            lastCrash = null;
             F<Button>("CrashBtn").Visibility = Visibility.Collapsed;
-            if (useTest) { queuedRepair = default; queuedRepairDir = null; }
-            F<TextBlock>("Status").Text = "Lancement…";
+            F<TextBlock>("Status").Text = "Lancement…" + (broughtToLarp == null ? "" : $"  ·  partie reprise de {broughtToLarp}");
             F<Button>("PlayBtn").Content = "■  Fermer le jeu";
         }
         catch (Exception ex) { Error(ex.Message); }
@@ -884,17 +839,8 @@ public partial class MainWin : Window
             SelectInstall(installs.First(i => i.Dir == ni.Dir));
             // Les messages de progression arrivent en differe : on les laisse passer avant le message final.
             await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Background);
-            bool prepared = false;
-            if (Ops.NotLaunched(cur))
-            {
-                busy = true;
-                F<TextBlock>("UpdStatus").Text = PrepareText;
-                prepared = await Ops.PrepareSettings(cur, cfg, Vendor);
-                busy = false;
-            }
             FillUpdatePage();
             F<TextBlock>("UpdStatus").Text = $"Prêt : {rel.Tag} est installée et c'est maintenant la version utilisée."
-                + (prepared ? " Ses réglages sont prêts dans Réglages → Graphismes et contrôles." : "")
                 + (rel.FullShaderRebuild ? " Le premier lancement recompile les shaders." : "");
         }
         catch (Exception ex)
@@ -907,33 +853,12 @@ public partial class MainWin : Window
         if (nav.Current == Page.Setup) RefreshSetup(); // revenu a l'assistant pendant le telechargement
     }
 
-    const string PrepareText = "Préparation des réglages… larp ne crée la liste de ses réglages qu'en démarrant le jeu : "
-        + "il est lancé environ 2 secondes puis fermé tout seul. Une fenêtre peut apparaître un instant, c'est normal. "
-        + "Tes saves ne sont pas touchées.";
-
-    async Task PrepareFromSettings(Button b, TextBlock note)
-    {
-        if (busy || Running) return;
-        busy = true; b.IsEnabled = false; RefreshPlay();
-        note.Text = PrepareText;
-        bool ok = await Ops.PrepareSettings(cur, cfg, Vendor);
-        busy = false; RefreshPlay();
-        Ops.ReadGraphicsInto(cur, cfg); cfg.Save();
-        RefreshSettings();
-        prepareFailed = !ok;
-        RebuildGame();
-    }
-
-    bool prepareFailed;
-
     void SelectInstall(Install i)
     {
-        cur = i; cfg.Current = i.Folder; prepareFailed = false;
+        cur = i; cfg.Current = i.Folder;
         PickLatest();
-        Ops.ReadGraphicsInto(cur, cfg);
         cfg.Save();
         RefreshAll();
-        RebuildKeys(); // l'onglet Touches montre le controls.ini de la nouvelle version (sans effet s'il est ferme)
     }
 
     // ---------------- Reglages
@@ -980,7 +905,7 @@ public partial class MainWin : Window
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var sp = new StackPanel { Margin = new Thickness(0, 0, 12, 0) };
         sp.Children.Add(new TextBlock { Text = label, FontSize = 14 });
-        if (help != null) { var h = Muted(help, sp, 2); h.TextWrapping = TextWrapping.Wrap; helps[key] = h; }
+        if (help != null) { var h = Muted(help, sp, 2); h.TextWrapping = TextWrapping.Wrap; }
         g.Children.Add(sp);
         var cb = new CheckBox { Style = (Style)root.FindResource("Switch") };
         Grid.SetColumn(cb, 1);
@@ -1012,12 +937,9 @@ public partial class MainWin : Window
         var setPanel = F<StackPanel>("SetPanel");
         launcherPanel = new StackPanel();
         scarlettPanel = new StackPanel { Visibility = Visibility.Collapsed };
-        gamePanel = new StackPanel { Visibility = Visibility.Collapsed };
-        hardwarePanel = new StackPanel { Visibility = Visibility.Collapsed };
         Target = setPanel;
         setPanel.Children.Add(new TextBlock { Text = "Réglages", FontSize = 24, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 10) });
-        keysPanel = new StackPanel { Visibility = Visibility.Collapsed };
-        Pills("tab", new[] { (nameof(Tab.Game), "🖥  Graphismes"), (nameof(Tab.Keys), "⌨  Touches"), (nameof(Tab.Launcher), "🛠  Installation et outils"), (nameof(Tab.Hardware), "Dépannage"), (nameof(Tab.Scarlett), "Scarlett") }, id => ShowTab((Tab)Enum.Parse(typeof(Tab), id)));
+        Pills("tab", new[] { (nameof(Tab.Launcher), "🛠  Installation et outils"), (nameof(Tab.Scarlett), "Scarlett") }, id => ShowTab((Tab)Enum.Parse(typeof(Tab), id)));
         tabDesc = Muted("", setPanel, 2);
         tabDesc.TextWrapping = TextWrapping.Wrap;
         tabDesc.Margin = new Thickness(0, 2, 0, 10);
@@ -1028,40 +950,14 @@ public partial class MainWin : Window
             Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0xB4, 0x54)),
         };
         setPanel.Children.Add(freezeNote);
-        SetTabDesc(Tab.Game);
-        setPanel.Children.Add(gamePanel);
-        setPanel.Children.Add(keysPanel);
+        SetTabDesc(Tab.Launcher);
         setPanel.Children.Add(launcherPanel);
-        setPanel.Children.Add(hardwarePanel);
         setPanel.Children.Add(scarlettPanel);
-        BuildHardwareSupport();
-        SetPills("tab", nameof(Tab.Game));
-        gamePanel.Visibility = Visibility.Visible;
-        launcherPanel.Visibility = Visibility.Collapsed; // un seul onglet visible a l'ouverture
+        SetPills("tab", nameof(Tab.Launcher)); // un seul onglet visible a l'ouverture
 
-        // ---- Onglet jeu : preregages + tous les reglages F10 testes
-        Target = gamePanel;
-        var panel = gamePanel;
-        Section("PRÉRÉGLAGE");
-        Pills("preset", new[] { ("bas", "Bas"), ("moyen", "Moyen"), ("eleve", "Élevé"), ("ultra", "Ultra"), ("perso", "Personnalisé") }, id =>
-        {
-            if (id != "perso") { ChoosePreset(id); return; }
-            cfg.Preset = id; cfg.Save();
-            ApplyGraphicsNow();
-        });
-        presetDesc = Muted("", panel, 2);
-        presetDesc.TextWrapping = TextWrapping.Wrap;
-        presetDesc.Margin = new Thickness(0, 0, 0, 10);
-        Muted("Console émulée", panel);
-        Pills("console", new[] { ("x", "Series X"), ("s", "Series S") }, id => { cfg.SeriesS = id == "s"; Custom(); });
-        gameNote = Muted("", panel, 6);
-        gameNote.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0xB4, 0x54));
-        f10Panel = new StackPanel();
-        panel.Children.Add(f10Panel);
-
-        // ---- Onglet launcher
+        // ---- Onglet de larp
         Target = launcherPanel;
-        panel = launcherPanel;
+        var panel = launcherPanel;
         Section("JEU");
         PathRow(out gameLine, out gameCheck, "Parcourir…", PickGame);
 
@@ -1070,22 +966,14 @@ public partial class MainWin : Window
         versionList = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
         panel.Children.Add(versionList);
 
-        Section("MANETTE");
-        Row("pad", "Manette uniquement", "Clavier et souris désactivés en jeu", v => { cfg.PadOnly = v; cfg.Save(); });
-        Muted("Icônes des boutons", panel, 2);
-        Pills("prompts", new[] { ("auto", "Auto"), ("playstation", "PlayStation"), ("xbox", "Xbox"), ("keys", "Clavier") }, id => { cfg.Prompts = id; cfg.Save(); });
-        Row("rumble", "Vibrations dans les gâchettes", "DualSense : les vibrations du jeu passent aussi dans L2 / R2", v => { cfg.TriggerRumble = v; cfg.Save(); });
+        // Seulement ce que le menu du jeu (F10) ne peut pas changer : ce sont des options de lancement de larp.
+        Section("CONSOLE");
+        Muted("Series S demande moins de mémoire à ta carte graphique, pour une image un peu moins fine.", panel, 2);
+        Pills("console", new[] { ("x", "Series X"), ("s", "Series S") }, id => { cfg.SeriesS = id == "s"; ConsoleChanged(); });
+        startPanel = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };
+        panel.Children.Add(startPanel);
 
-        Section("PERFORMANCE");
-        cpuLine = Muted("", panel, 2);
-        Row("cores", "Un cœur par processeur console", "", v => { cfg.CoresTitle = v; cfg.Save(); RefreshPerfHelp(); });
-        Row("fast", "Compilation rapide des shaders", "", v => { cfg.FastCompile = v; cfg.Save(); RefreshPerfHelp(); });
-        Row("wait", "Moins d'à-coups pendant la compilation", "Le jeu attend un peu un shader au lieu de sauter l'image. Conseillé sur tous les PC", v => { cfg.PipelineWait = v; cfg.Save(); });
-        var pw = new WrapPanel { Margin = new Thickness(0, 2, 0, 0) };
-        Target.Children.Add(pw);
-        SmallBtn("Régler selon mon processeur", () => { cpu.ApplyRecommended(cfg, Vendor); cfg.Save(); RefreshSettings(); }, pw);
-
-        // ---- Onglet Scarlett : ce qui vaut pour les deux moteurs
+        // ---- Onglet Scarlett : ce qui vaut pour tous les moteurs
         Target = scarlettPanel;
         panel = scarlettPanel;
         Section("CARTE GRAPHIQUE");
@@ -1096,6 +984,7 @@ public partial class MainWin : Window
             cfg.Gpu = id;
             gpu = SelectGpu(id);
             pcProfile = null;
+            ChooseStart();
             cfg.Save(); RefreshAll(); _ = CheckUpdates();
         });
 
@@ -1112,225 +1001,51 @@ public partial class MainWin : Window
         Muted("Mises à jour du launcher depuis github.com/" + SelfUpdate.Repo + ".", panel, 2);
     }
 
-    void Custom()
+    void ConsoleChanged() { cfg.Save(); RefreshSettings(); RefreshHome(); }
+
+    // options.ini de larp : ces reglages passent avant ceux du menu du jeu, ou n'y sont pas.
+    void RefreshStartOptions()
     {
-        cfg.Preset = Ops.MatchPreset(cfg.SeriesS, cfg.Upscale, cfg.Textures);
-        if (Running) presetChangedWhileRunning = true;
-        cfg.Save(); RefreshSettings(); RefreshHome();
+        startPanel.Children.Clear();
+        if (cur == null) return;
+        var file = Path.Combine(cur.Dir, "options.ini");
+        Target = startPanel;
+        GameRow(StartOption(file, "frame_rate", "Images par seconde visées", "30 = comme sur la console. Passe avant la limite du menu F10.", "60", "30", "40", "60"));
+        if (Vendor == "amd" && Ops.ReadFlat(file, "fsr_fg_version") != null)
+            GameRow(StartOption(file, "fsr_fg_version", "Version de la génération d'images FSR", "Par défaut : la plus récente du pilote. Essaie 3.1 si ça plante sur une RX 9000.", "default", "default", "3.1"));
+        // Posee par une ancienne version de Scarlett, ou a la main : de quoi l'enlever.
+        var budget = Ops.ReadFlat(file, "stream_budget");
+        if (!string.IsNullOrEmpty(budget) && budget != "default")
+            GameRow(StartOption(file, "stream_budget", "Mémoire limitée pour les textures (Mo)", "Évite de saturer une petite carte. Si des routes ou des textures manquent, reviens à « Par défaut ».", "default", "default"));
     }
-
-    // Ecrit le preregage tout de suite dans settings.ini (jeu ferme) ; sinon au prochain lancement.
-    void ApplyGraphicsNow()
-    {
-        // Pas de fichier de reglages tant que la version n'a pas ete lancee : applique apres le premier lancement.
-        if (cur != null && !Running && File.Exists(cur.SettingsIni)) { try { Ops.ApplyGraphics(cur, cfg, Vendor); } catch (Exception ex) { Error(ex.Message); } }
-        ApplyPresetExtras();
-        RefreshSettings(); RefreshHome(); RebuildGame();
-    }
-
-    // ---------------- Onglet "Reglages du jeu (F10)"
-    static readonly Dictionary<string, (string label, string help, string group)> Fr = new()
-    {
-        ["resolution"] = ("Résolution", "Taille de l'image en sortie (celle de ton écran).", "IMAGE"),
-        ["upscaler"] = ("Upscaler", "Ce qui agrandit l'image : FSR (AMD), DLSS (NVIDIA), DittoSR, ou celui du jeu (Non).", "IMAGE"),
-        ["upscaler_mode"] = ("Mode d'upscaling", "Résolution de rendu avant agrandissement : Natif 100 %, Qualité 67 %, Performance 50 %…", "IMAGE"),
-        ["upscaler_sharpening"] = ("Netteté", "Accentuation de l'image agrandie.", "IMAGE"),
-        ["texture_detail"] = ("Détail des textures", "Un ou deux crans plus bas si la mémoire de la carte sature.", "IMAGE"),
-        ["scaling_mode"] = ("Échelle de rendu du jeu", "Sans effet quand FSR ou DLSS est actif.", "IMAGE"),
-        ["taa"] = ("Anticrénelage temporel (TAA)", "Celui du jeu : 0 = coupé, 1 = réglage du jeu.", "IMAGE"),
-        ["frame_rate"] = ("Images par seconde visées", "Limite de fps du jeu (30 = console d'origine).", "FLUIDITÉ"),
-        ["frame_generation"] = ("Génération d'images", "Images inventées entre deux vraies : plus fluide, un peu plus de latence. Demande FSR ou DLSS.", "FLUIDITÉ"),
-        ["frame_generator"] = ("Générateur d'images", "Qui fabrique les images intermédiaires.", "FLUIDITÉ"),
-        ["sync_interval"] = ("Intervalle de synchro", "Rafraîchissements d'écran par image.", "FLUIDITÉ"),
-        ["reflex"] = ("NVIDIA Reflex", "Réduit la latence de la manette (cartes NVIDIA).", "FLUIDITÉ"),
-        ["nvapi_cvv"] = ("NVAPI CVV", "Option mémoire pour certaines cartes NVIDIA (au prochain démarrage).", "FLUIDITÉ"),
-        ["fsr_fg_version"] = ("Version de la génération FSR", "Par défaut = la plus récente du pilote. 3.1 si ça plante sur RX 9000.", "FLUIDITÉ"),
-        ["exposure"] = ("Exposition", "Luminosité de l'image, en direct.", "RENDU"),
-        ["gamma"] = ("Gamma", "15 = réglage du jeu.", "RENDU"),
-        ["motion_blur"] = ("Flou de mouvement", null, "RENDU"),
-        ["motion_blur_limit"] = ("Longueur max du flou", "16 = réglage du jeu.", "RENDU"),
-        ["motion_blur_scale"] = ("Intensité du flou", "1 = réglage du jeu.", "RENDU"),
-        ["display_mode"] = ("Mode d'affichage", "Au prochain démarrage.", "AFFICHAGE"),
-        ["perf_overlay"] = ("Compteur de performances", "Le panneau fps / mémoire (aussi avec F9).", "AFFICHAGE"),
-        ["language"] = ("Langue des menus larp", "Menu F10, compteur et conseils.", "AFFICHAGE"),
-        ["hud_placement"] = ("Position de la mini-carte", "Expérimental, écrans ultra-larges.", "AFFICHAGE"),
-        ["hud_scale"] = ("Taille de la mini-carte", "Expérimental.", "AFFICHAGE"),
-        ["first_person"] = ("Vue à la première personne", "Aussi avec F7 en jeu.", "AFFICHAGE"),
-    };
-
-    static string FrValue(string v) => v switch
-    {
-        "default" => "Par défaut", "off" => "Non", "on" => "Oui", "boost" => "Boost",
-        "full" => "Pleines", "1 level down" => "1 cran plus bas", "2 levels down" => "2 crans plus bas",
-        "native" => "Natif 100 %", "ultra quality" => "Ultra qualité 77 %", "quality" => "Qualité 67 %",
-        "balanced" => "Équilibré 58 %", "performance" => "Performance 50 %", "ultra performance" => "Ultra perf. 33 %",
-        "dlss" => "DLSS", "fsr" => "FSR", "dittosr" => "DittoSR", "ditto" => "DittoSR", "mvfg" => "MVFG",
-        "centered" => "Centrée", "screen edges" => "Bords de l'écran",
-        "windowed" => "Fenêtré", "borderless" => "Plein écran sans bordure",
-        "mini" => "Petit",
-        "en" => "English", "fr" => "Français", "de" => "Deutsch", "es" => "Español", "pl" => "Polski", "tr" => "Türkçe", "pt-BR" => "Português", "zh-CN" => "中文 (简)", "zh-TW" => "中文 (繁)",
-        _ => v,
-    };
-
-    void RebuildGame()
-    {
-        if (f10Panel == null) return;
-        f10Panel.Children.Clear();
-        bool run = Running;
-        gameNote.Text = "";
-        f10Panel.IsEnabled = !run;
-        if (cur == null) { gameNote.Text = "Installe d'abord une version de larp : ces réglages sont les siens."; return; }
-
-        var opts = Ops.ReadGameOptions(cur.SettingsIni);
-        bool firstRun = opts.Count == 0;
-        if (firstRun)
-        {
-            // Version jamais lancee : larp n'a pas encore ecrit la liste de ses options.
-            // On la reprend d'une autre version deja lancee ; les choix vont dans le fichier de cette version
-            // et sont reappliques juste apres sa premiere partie (OnRunningChanged).
-            var mine = Ops.ReadPictureRaw(cur.SettingsIni);
-            var tpl = installs.Where(i => i.Dir != cur.Dir).Select(i => Ops.ReadGameOptions(i.SettingsIni)).FirstOrDefault(l => l.Count > 0)
-                      ?? Ops.TemplateOptions(cur.SettingsIni);
-            if (tpl.Count == 0) tpl = null;
-            Target = f10Panel;
-            Section("CETTE VERSION N'A PAS ENCORE ÉTÉ LANCÉE");
-            var why = Muted((prepareFailed ? "La préparation n'a pas marché (jeu introuvable ou déjà lancé ?).\n" : "")
-                + "larp ne crée la liste exacte de ses réglages qu'en démarrant le jeu. Le bouton ci-dessous le lance "
-                + "environ 2 secondes puis le ferme tout seul : une fenêtre peut apparaître un instant, tes saves ne sont pas touchées."
-                + (tpl == null ? "" : "\nEn attendant, voici les réglages habituels de larp : ce que tu choisis ici est gardé."), f10Panel);
-            why.TextWrapping = TextWrapping.Wrap;
-            var wp = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
-            f10Panel.Children.Add(wp);
-            Button pb = null;
-            pb = SmallBtn("Préparer les réglages (2 s)", () => _ = PrepareFromSettings(pb, why), wp);
-            if (tpl != null)
-            {
-                foreach (var o in tpl)
-                {
-                    o.File = cur.SettingsIni;
-                    // Pas encore choisi ici = la valeur par defaut de larp (pas celle de l'autre version).
-                    var v = mine.TryGetValue(o.Key, out var m) ? m : o.Values.Contains("default") ? "default" : o.Value;
-                    o.Value = v; if (!o.Values.Contains(v)) o.Values.Insert(0, v);
-                }
-                opts = tpl;
-            }
-        }
-        // Le plafond d'images vient d'options.ini (il passe avant celui du menu).
-        var optIni = Path.Combine(cur.Dir, "options.ini");
-        var fr = opts.FirstOrDefault(o => o.Key == "frame_rate");
-        if (fr == null && Ops.ReadFlat(optIni, "frame_rate") != null)
-            opts.Add(fr = new Ops.GameOption { Key = "frame_rate" });
-        if (fr != null)
-        {
-            fr.File = optIni; fr.Values = new List<string> { "30", "40", "60" };
-            fr.Value = Ops.ReadFlat(optIni, "frame_rate") ?? "60";
-        }
-        var fg = Ops.ReadFlat(optIni, "fsr_fg_version");
-        if (fg != null && Vendor == "amd") opts.Add(new Ops.GameOption { Key = "fsr_fg_version", File = optIni, Value = fg, Values = new List<string> { "default", "3.1" } });
-        var menu = Path.Combine(cur.DataDir, "menu_style.ini");
-        opts.Add(new Ops.GameOption { Key = "display_mode", File = menu, Value = Ops.ReadFlat(menu, "display_mode") ?? "windowed", Values = new List<string> { "windowed", "borderless" }, NextStart = true });
-        var po = Ops.ReadFlat(menu, "perf_overlay") ?? "0";
-        opts.Add(new Ops.GameOption { Key = "perf_overlay", File = menu, Value = po, Values = new List<string> { "0", "mini", "1" }, NextStart = true });
-
-        if (Vendor != "nvidia") opts.RemoveAll(o => o.Key == "reflex" || o.Key == "nvapi_cvv");
-
-        // Page simple : l'essentiel d'abord, le reste replie sous « Réglages avancés ».
-        Target = f10Panel;
-        var basic = opts.Where(o => Essentials.Contains(o.Key)).OrderBy(o => Array.IndexOf(Essentials, o.Key)).ToList();
-        if (basic.Count > 0)
-        {
-            Section("ESSENTIEL");
-            foreach (var o in basic) GameRow(o);
-        }
-        var rest = opts.Where(o => !Essentials.Contains(o.Key)).ToList();
-        if (rest.Count == 0) return;
-        var toggle = new WrapPanel { Margin = new Thickness(0, 12, 0, 4) };
-        f10Panel.Children.Add(toggle);
-        SmallBtn(showAdvancedGame ? "▴  Masquer les réglages avancés" : $"▾  Réglages avancés ({rest.Count})", () => { showAdvancedGame = !showAdvancedGame; RebuildGame(); }, toggle);
-        if (!showAdvancedGame) return;
-        Muted("Pas besoin d'y toucher : le préréglage s'occupe de l'essentiel.", f10Panel, 2);
-        Target = f10Panel;
-        foreach (var grp in new[] { "IMAGE", "FLUIDITÉ", "RENDU", "AFFICHAGE", "CONTRÔLES", "AUTRES" })
-        {
-            var inGroup = rest.Where(o => (Fr.TryGetValue(o.Key, out var f) ? f.group : "AUTRES") == grp).ToList();
-            if (inGroup.Count == 0) continue;
-            Section(grp);
-            foreach (var o in inGroup) GameRow(o);
-        }
-    }
-
-    static readonly string[] Essentials = { "resolution", "display_mode", "frame_rate", "upscaler", "upscaler_mode", "texture_detail", "frame_generation" };
-    bool showAdvancedGame;
 
     void GameRow(Ops.GameOption o)
     {
-        var (label, help) = Fr.TryGetValue(o.Key, out var f) ? (f.label, f.help) : (o.Label, o.Help);
-        if (o.NextStart) help = (help == null ? "" : help.TrimEnd('.') + ". ") + (help != null && help.Contains("prochain") ? "" : "Au prochain démarrage.");
-        Func<string, string> show = v => ShowValue(o.Key, v);
-
-        var g = new Grid { Margin = new Thickness(0, 2, 0, 10) };
-        var sp = new StackPanel();
-        sp.Children.Add(new TextBlock { Text = label, FontSize = 14 });
-        if (!string.IsNullOrEmpty(help)) Muted(help, sp, 2);
-        g.Children.Add(sp);
-
-        if (o.Values.Count <= 4 && o.Values.All(v => show(v).Length <= 16))
+        var sp = new StackPanel { Margin = new Thickness(0, 2, 0, 10) };
+        sp.Children.Add(new TextBlock { Text = o.Label, FontSize = 14 });
+        Muted(o.Help + " Au prochain démarrage.", sp, 2);
+        var w = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+        foreach (var v in o.Values)
         {
-            var w = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
-            foreach (var v in o.Values)
-            {
-                var rb = new RadioButton { Content = show(v), GroupName = "f10_" + o.Key, Style = (Style)root.FindResource("Pill"), IsChecked = v == o.Value };
-                var val = v;
-                rb.Checked += (s, e) => { if (!syncing) SetGameValue(o, val); };
-                w.Children.Add(rb);
-            }
-            sp.Children.Add(w);
+            var rb = new RadioButton { Content = ShowValue(o.Key, v), GroupName = "start_" + o.Key, Style = (Style)root.FindResource("Pill"), IsChecked = v == o.Value };
+            rb.Checked += (s, e) => { if (!syncing) SetGameValue(o, v); };
+            w.Children.Add(rb);
         }
-        else
-        {
-            // Selecteur < valeur > pour les longues listes.
-            g.ColumnDefinitions.Add(new ColumnDefinition());
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            sp.Margin = new Thickness(0, 0, 12, 0);
-            var step = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            var prev = new Button { Content = "‹", Style = (Style)root.FindResource("Btn"), Padding = new Thickness(12, 4, 12, 6), FontSize = 15 };
-            var next = new Button { Content = "›", Style = (Style)root.FindResource("Btn"), Padding = new Thickness(12, 4, 12, 6), FontSize = 15 };
-            var txt = new TextBlock { Text = show(o.Value), Width = 150, TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center, FontSize = 13, TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis };
-            Action<int> move = d =>
-            {
-                int i = o.Values.IndexOf(o.Value);
-                i = (i + d + o.Values.Count) % o.Values.Count;
-                SetGameValue(o, o.Values[i]);
-                txt.Text = show(o.Value);
-            };
-            prev.Click += (s, e) => move(-1);
-            next.Click += (s, e) => move(1);
-            step.Children.Add(prev); step.Children.Add(txt); step.Children.Add(next);
-            Grid.SetColumn(step, 1);
-            g.Children.Add(step);
-        }
-        Target.Children.Add(g);
+        sp.Children.Add(w);
+        Target.Children.Add(sp);
     }
 
     void SetGameValue(Ops.GameOption o, string v)
     {
-        if (Running) { RebuildGame(); return; }
+        if (Running) { RefreshSettings(); return; }
         try
         {
-            if (Path.GetFileName(o.File) == "settings.ini") Ops.WritePicture(o.File, new Dictionary<string, string> { [o.Key] = v });
-            else { EnsureControlsFile(o.File); Ops.WriteFlat(o.File, o.Key, v); }
+            Ops.WriteFlat(o.File, o.Key, v);
             o.Value = v;
-            if (o.Key == "upscaler_mode" || o.Key == "texture_detail")
-            {
-                Ops.ReadGraphicsInto(cur, cfg); cfg.Save();
-                RefreshSettings(); RefreshHome();
-            }
         }
         catch (Exception ex) { Error(ex.Message); }
     }
 
-
-    string PresetLabel(string p) => p switch { "bas" => "Qualité basse", "moyen" => "Qualité moyenne", "eleve" => "Qualité élevée", "ultra" => "Qualité ultra", _ => "Qualité personnalisée" };
 
     void RefreshSettings()
     {
@@ -1363,37 +1078,8 @@ public partial class MainWin : Window
         if (installs.Count == 0) Muted("Aucune version de larp dans ce dossier.", versionList);
         if (run) Muted("Ferme le jeu pour changer de version.", versionList);
 
-        SetPills("preset", cfg.Preset);
-        if (!run) presetChangedWhileRunning = false;
-        presetDesc.Text = cfg.Preset switch
-        {
-            "bas" => $"Series S, rendu à 33 % puis {UpscalerName}, textures deux crans plus bas, {(PcProfile.PresetStreaming("bas", gpu) > 0 ? "streaming limité, " : "")}génération d'images coupée au départ. Le préréglage de performances de larp. Environ 22 à 30 i/s sur une carte de 8 Go.",
-            "moyen" => $"Series S, rendu à 50 % puis {UpscalerName}, textures un cran plus bas, {(PcProfile.PresetStreaming("moyen", gpu) > 0 ? "streaming limité, " : "")}génération d'images coupée au départ. Environ 25 i/s sur une carte de 12 Go.",
-            "eleve" => $"Comme sur Xbox Series X : rendu à 67 % puis {UpscalerName}, textures pleines. Environ 30 i/s sur une carte de 16 Go avec un bon processeur.",
-            "ultra" => $"Series X rendue en natif 100 % ({UpscalerName} en anticrénelage seul). Seulement pour les très grosses configurations.",
-            "perso" => "Tes propres réglages, modifiés à la main.",
-            _ => "Choisis un préréglage selon ton PC, tu pourras affiner ensuite.",
-        } + $"\n« Conseillé » : le préréglage adapté à ton PC ({PcProfile.RecommendReason(gpu, cpu, Pc)})."
-          + (run && presetChangedWhileRunning ? "\nLe jeu est lancé : ce préréglage s'appliquera au prochain lancement." : "")
-          + (cur != null && Ops.NotLaunched(cur) && Ops.PresetIds.Contains(cfg.Preset) ? "\nCette version n'a pas encore été lancée : le préréglage s'appliquera après ta première partie." : "");
-        // « (conseillé) » a cote du prereglage adapte au PC (il peut changer si on force AMD / NVIDIA).
-        foreach (var rb in groups["preset"])
-        {
-            string id = (string)rb.Tag, name = id switch { "bas" => "Bas", "moyen" => "Moyen", "eleve" => "Élevé", "ultra" => "Ultra", _ => "Personnalisé" };
-            rb.Content = id == Recommended ? name + "  (conseillé)" : name;
-        }
         SetPills("console", cfg.SeriesS ? "s" : "x");
-        SetPills("prompts", cfg.Prompts);
-        syncing = true;
-        switches["pad"].IsChecked = cfg.PadOnly;
-        switches["rumble"].IsChecked = cfg.TriggerRumble;
-        switches["cores"].IsChecked = cfg.CoresTitle;
-        switches["fast"].IsChecked = cfg.FastCompile;
-        switches["wait"].IsChecked = cfg.PipelineWait;
-        RefreshPerfHelp();
-        RefreshPad();
-        syncing = false;
-        if (hardwarePanel.Visibility == Visibility.Visible) RefreshSupportTab();
+        RefreshStartOptions();
     }
 
     void PickGame()
@@ -1424,11 +1110,15 @@ public partial class MainWin : Window
 
     void PickRoot()
     {
+        // Ces moteurs sont dans ce dossier (WingVIn avec ses sauvegardes) : pas pendant qu'ils servent.
+        if (SelfUpdating.FirstOrDefault(g => g.LauncherOpen || g.GameOpen) is GuestEngine busy) { MessageBox.Show($"Ferme {busy.Name} avant de changer de dossier.", "Scarlett Launcher"); return; }
+        var wingvin = WingVin;
         using var dlg = new System.Windows.Forms.FolderBrowserDialog { Description = "Dossier qui contient tes versions de larp (chaque version = un dossier avec bin\\larp.exe)", SelectedPath = Root };
         if (dlg.ShowDialog() != System.Windows.Forms.DialogResult.OK) return;
         cfg.VersionsRoot = Config.Rel(dlg.SelectedPath);
+        if (wingvin.Installed && !WingVin.Installed)
+            MessageBox.Show($"WingVIn reste dans l'ancien dossier, avec tes sauvegardes WingVIn :\n{wingvin.Folder}\n\nPour le retrouver dans Scarlett, déplace ce dossier dans :\n{Root}", "Scarlett Launcher");
         LoadInstalls();
-        if (cur != null) Ops.ReadGraphicsInto(cur, cfg);
         cfg.Save();
         RefreshAll();
         FillUpdatePage(); RefreshUpdPill();
@@ -1443,9 +1133,8 @@ public partial class MainWin : Window
         if (ok != MessageBoxResult.Yes) return;
         try
         {
+            LarpSavesChosen();
             var dest = Ops.SetSavesAside(cur);
-            // Repartir de zero : la partie VODKA ne doit pas revenir toute seule au prochain "Jouer".
-            cfg.LastEngine = "larp"; cfg.Save();
             MessageBox.Show(dest == null ? "Aucune save à mettre de côté." : "Saves déplacées dans :\n" + dest, "Scarlett Launcher");
         }
         catch (Exception ex) { MessageBox.Show(ex.Message, "Scarlett Launcher : erreur"); }

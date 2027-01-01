@@ -1,4 +1,4 @@
-// Scarlett installe VODKA a part, ouvre son launcher et fait suivre la sauvegarde d'un moteur a l'autre.
+// Installation de VODKA et etat de ses programmes.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -17,6 +17,19 @@ namespace ScarlettLauncher;
 // de Scarlett est la meme, sans la recherche de mises a jour (l'adresse abandonnee pourrait etre reprise par n'importe qui).
 public enum VodkaOffer { None, Older, SelfUpdating }
 
+public sealed class VodkaEngine : GuestEngine
+{
+    public override string Id => "vodka";
+    public override string Name => "VODKA";
+    public override string LauncherExe => Vodka.LauncherExe;
+    public override string WindowClass => "Tauri Window";
+    public override string TitleData => Vodka.TitleData;
+    public override bool Installed => Vodka.Installed;
+    public override bool GameOpen => Vodka.GameOpen;
+    public override bool LauncherOpen => Vodka.LauncherOpen;
+    public override bool LauncherVisible => Vodka.LauncherVisible;
+}
+
 public static class Vodka
 {
     public const string Version = "0.9.2";
@@ -26,13 +39,11 @@ public static class Vodka
     const string CopyMark = "MODIFICATIONS.md"; // present seulement dans la copie de Scarlett
 
 #if TEST
-    static string Local => Path.Combine(Ops.TestHome, "Local");
     static string Roaming => Path.Combine(Ops.TestHome, "Roaming");
 #else
-    static string Local => Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
     static string Roaming => Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
 #endif
-    public static string Dir => Path.Combine(Local, "VODKA");
+    public static string Dir => Path.Combine(Ops.LocalAppData, "VODKA");
     public static string Exe => Path.Combine(Dir, "vodka.exe");
     public static string LauncherExe => Path.Combine(Dir, "vodka-launcher.exe");
     public static bool Installed => File.Exists(Exe) && File.Exists(LauncherExe);
@@ -162,10 +173,15 @@ public static class Vodka
         {
             prog.Report((0, $"Téléchargement de VODKA v{Version}…"));
             using var http = Release.Http();
-            using var response = await Connect(http, plan, stop.Token);
-            if (!response.IsSuccessStatusCode) throw new IOException($"Le serveur de VODKA n’a pas donné le fichier (erreur {(int)response.StatusCode}). Réessaie plus tard.");
-            using var stream = await response.Content.ReadAsStreamAsync();
-            using var zip = await Download(stream, prog, plan, stop.Token);
+            using var zip = new MemoryStream(plan.Size);
+            int last = -1;
+            await new Download(http, "VODKA", plan.Wait, stop.Token).Append(plan.Url, zip, plan.Size, got =>
+            {
+                int pct = (int)(got * 80L / plan.Size);
+                if (pct == last) return;
+                last = pct;
+                prog.Report((pct, $"Téléchargement de VODKA v{Version}… {got / 1048576} / {plan.Size / 1048576} Mo"));
+            });
 
             prog.Report((82, "Vérification du fichier…"));
             var work = Task.Run(() => InstallFiles(zip, destination, prog, previousVersion, plan, stop.Token));
@@ -174,54 +190,6 @@ public static class Vodka
             prog.Report((100, "VODKA est installé"));
         }
         finally { lock (gate) installing = null; }
-    }
-
-    static Exception NoAnswer() => new TimeoutException("Le serveur de VODKA ne répond plus. Vérifie ta connexion, puis réessaie.");
-
-    static async Task<System.Net.Http.HttpResponseMessage> Connect(System.Net.Http.HttpClient http, InstallPlan plan, CancellationToken cancel)
-    {
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancel);
-        limit.CancelAfter(plan.Wait);
-        try { return await http.GetAsync(plan.Url, System.Net.Http.HttpCompletionOption.ResponseHeadersRead, limit.Token); }
-        catch (OperationCanceledException) when (!cancel.IsCancellationRequested) { throw NoAnswer(); }
-        catch (System.Net.Http.HttpRequestException ex) { throw new IOException("Impossible de joindre le serveur de VODKA. Vérifie ta connexion, puis réessaie.", ex); }
-    }
-
-    // La taille est connue et limitee ; l'empreinte est verifiee avant toute extraction.
-    static async Task<MemoryStream> Download(Stream stream, IProgress<(int pct, string msg)> prog, InstallPlan plan, CancellationToken cancel)
-    {
-        var zip = new MemoryStream(plan.Size);
-        var buffer = new byte[65536];
-        int read, last = -1;
-        while ((read = await Read(stream, buffer, plan.Wait, cancel)) > 0)
-        {
-            if (zip.Length + read > plan.Size) throw new InvalidDataException("Le fichier VODKA est trop volumineux.");
-            zip.Write(buffer, 0, read);
-            int pct = (int)(zip.Length * 80 / plan.Size);
-            if (pct != last)
-            {
-                last = pct;
-                prog.Report((pct, $"Téléchargement de VODKA v{Version}… {zip.Length / 1048576} / {plan.Size / 1048576} Mo"));
-            }
-        }
-        if (zip.Length < plan.Size) throw new IOException("Le téléchargement de VODKA s’est arrêté avant la fin. Réessaie.");
-        return zip;
-    }
-
-    // Le delai de HttpClient ne couvre pas la lecture du contenu : chaque lecture a le sien.
-    static async Task<int> Read(Stream stream, byte[] buffer, TimeSpan wait, CancellationToken cancel)
-    {
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancel);
-        var read = stream.ReadAsync(buffer, 0, buffer.Length);
-        if (await Task.WhenAny(read, Task.Delay(wait, limit.Token)) == read)
-        {
-            limit.Cancel();
-            return await read;
-        }
-        _ = read.ContinueWith(t => t.Exception, TaskContinuationOptions.OnlyOnFaulted); // lecture abandonnee
-        stream.Dispose();
-        cancel.ThrowIfCancellationRequested();
-        throw NoAnswer();
     }
 
     const string StageMark = ".installation-";
@@ -235,7 +203,7 @@ public static class Vodka
         cancel.ThrowIfCancellationRequested();
 
         // Extraction a cote du dossier final, sur le meme volume.
-        foreach (var rest in Directory.GetDirectories(Path.GetDirectoryName(destination), Path.GetFileName(destination) + StageMark + "*")) DropFolder(rest);
+        foreach (var rest in Directory.GetDirectories(Path.GetDirectoryName(destination), Path.GetFileName(destination) + StageMark + "*")) Ops.TryDeleteDir(rest);
         var stage = destination + StageMark + Path.GetRandomFileName();
         try
         {
@@ -269,15 +237,7 @@ public static class Vodka
             }
             finally { lock (gate) replacing = false; }
         }
-        finally { DropFolder(stage); }
-    }
-
-    // Dossier temporaire a nous : s'il est tenu par un antivirus, la prochaine installation le retirera.
-    static void DropFolder(string dir)
-    {
-        try { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
+        finally { Ops.TryDeleteDir(stage); }
     }
 
     static bool SameContent(string a, string b)
@@ -320,7 +280,7 @@ public static class Vodka
             var lost = PutBack(started, destination, backup);
             if (lost.Count > 0)
                 throw new IOException($"{ex.Message}\nCes fichiers n’ont pas pu être remis en place : {string.Join(", ", lost)}.\nLes originaux sont gardés dans : {backup}", ex);
-            if (Directory.Exists(backup) && !Directory.EnumerateFiles(backup, "*", SearchOption.AllDirectories).Any()) DropFolder(backup);
+            if (Directory.Exists(backup) && !Directory.EnumerateFiles(backup, "*", SearchOption.AllDirectories).Any()) Ops.TryDeleteDir(backup);
             throw new IOException(ex.Message + "\nTes anciens fichiers ont été remis en place.", ex);
         }
     }
@@ -347,39 +307,5 @@ public static class Vodka
             catch (UnauthorizedAccessException) { lost.Add(name); }
         }
         return lost;
-    }
-
-    // ---- La sauvegarde suit le moteur : on copie la plus recente vers l'autre, l'ancienne est mise de cote avant.
-    static DateTime Newest(string dir) =>
-        Directory.Exists(dir) ? Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories).Select(File.GetLastWriteTime).DefaultIfEmpty().Max() : DateTime.MinValue;
-
-    // Renvoie un message pour l'utilisateur, ou null si rien n'a ete copie.
-    public static string CarrySaves(string fromTitleData, string toTitleData, string backupRoot)
-    {
-        var src = Path.Combine(fromTitleData, "saves");
-        var dst = Path.Combine(toTitleData, "saves");
-        var tmp = dst + ".scarlett-copie";
-        var old = dst + ".scarlett-ancienne";
-        string Stamp() => DateTime.Now.ToString("yyyy-MM-dd_HH'h'mm'm'ss");
-        // Une copie precedente a ete coupee entre les deux renommages : d'abord remettre l'ancienne en place si
-        // la sauvegarde manque ; sinon la ranger avec les copies de secours (jamais effacee sans copie).
-        if (Directory.Exists(old))
-        {
-            if (!Directory.Exists(dst)) Directory.Move(old, dst);
-            else { Ops.CopyDir(old, Path.Combine(backupRoot, "saves-interrompue-" + Stamp())); Directory.Delete(old, true); }
-        }
-        if (!Directory.Exists(src) || Newest(src) <= Newest(dst)) return null;
-        if (Directory.Exists(dst)) Ops.CopyDir(dst, Path.Combine(backupRoot, "saves-" + Stamp()));
-        // Copie dans un dossier a cote puis echange par renommages : jamais de melange entre deux sauvegardes,
-        // ni de dossier a moitie copie (le dossier .scarlett-copie est le notre, un reste de copie coupee).
-        if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
-        Ops.CopyDir(src, tmp);
-        // Echange par renommages : l'ancienne n'est effacee qu'une fois la nouvelle en place, et revient si ca rate.
-        bool hadDst = Directory.Exists(dst);
-        if (hadDst) Directory.Move(dst, old);
-        try { Directory.Move(tmp, dst); }
-        catch { if (hadDst && !Directory.Exists(dst)) Directory.Move(old, dst); throw; }
-        try { if (hadDst) Directory.Delete(old, true); } catch { }
-        return "Sauvegarde copiée vers l'autre moteur";
     }
 }

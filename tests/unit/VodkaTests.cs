@@ -33,10 +33,11 @@ static class VodkaTests
     {
         if (args.Length > 0 && args[0] == "--fenetre") { FakeWindow.Run(args.Length > 1 ? args[1] : FakeWindow.Tauri); return 0; }
         if (args.Length > 0 && args[0] == "--plante") { WindowTests.CrashHost(int.Parse(args[1]), args[2] == "oui"); return 0; }
+        if (HiddenDesktop.Rerun(args) is int done) return done;
         NavigationTests.Run();
         var root = Path.Combine(Path.GetTempPath(), "scarlett-tests-" + Path.GetRandomFileName());
         Directory.CreateDirectory(root);
-        try { new FileTests(root).Run(); } finally { Directory.Delete(root, true); }
+        try { new FileTests(root).Run(); WingVinTests.Run(root); SuspectTests.Run(root); SavesTests.Run(root); StartSettingsTests.Run(root); } finally { Directory.Delete(root, true); }
         WindowTests.Run();
         Console.WriteLine(failed == 0 ? "Tout est bon." : failed + " echec(s).");
         return failed;
@@ -377,17 +378,17 @@ static class VodkaTests
             var p = Start("--fenetre", out var line);
             var h = new IntPtr(long.Parse(line));
             var (w, b) = Host();
-            VodkaHost host = null;
-            bool Embed(IntPtr x, int pid) { host = new VodkaHost(); b.Child = host; w.UpdateLayout(); return host.Attach(x, pid); }
+            EngineHost host = null;
+            bool Embed(IntPtr x, int pid) { host = new EngineHost(); b.Child = host; w.UpdateLayout(); return host.Attach(x, pid); }
             void Drop() { host.Detach(); b.Child = null; host.Dispose(); Pump(100); }
             try
             {
-                Check("fenetre trouvee et integree", VodkaHost.FindWindow(p.Id) == h && Embed(h, p.Id) && Filled(h));
+                Check("fenetre trouvee et integree", EngineHost.FindWindow(p.Id, FakeWindow.Tauri) == h && Embed(h, p.Id) && Filled(h));
 
                 PostMessage(h, FakeWindow.Maximize, IntPtr.Zero, IntPtr.Zero); Pump(300);
                 Check("VODKA s'agrandit lui-meme : toujours integre", host.Attached);
                 var seen = host.Check();
-                Check("VODKA s'agrandit lui-meme : signale puis remis en place", seen == VodkaWindow.Maximized && host.Check() == VodkaWindow.InPlace
+                Check("VODKA s'agrandit lui-meme : signale puis remis en place", seen == EngineWindow.Maximized && host.Check() == EngineWindow.InPlace
                     && (GetWindowLong(h, -16) & 0x40000000) != 0 && (GetWindowLong(h, -16) & 0x00C00000) == 0 && Filled(h), seen.ToString());
 
                 PostMessage(h, FakeWindow.Maximize, IntPtr.Zero, IntPtr.Zero); Pump(300);
@@ -397,10 +398,10 @@ static class VodkaTests
                 Check("nouvelle integration", Embed(h, p.Id));
                 PostMessage(h, FakeWindow.Minimize, IntPtr.Zero, IntPtr.Zero); Pump(300);
                 seen = host.Check();
-                Check("VODKA se reduit : signale puis remis en place", seen == VodkaWindow.Minimized && host.Check() == VodkaWindow.InPlace && Filled(h), seen.ToString());
+                Check("VODKA se reduit : signale puis remis en place", seen == EngineWindow.Minimized && host.Check() == EngineWindow.InPlace && Filled(h), seen.ToString());
                 PostMessage(h, FakeWindow.Minimize, IntPtr.Zero, IntPtr.Zero); Pump(300);
                 host.Restore();
-                Check("reduit page cachee : revenir dessus ne reduit pas Scarlett", host.Check() == VodkaWindow.InPlace && Filled(h));
+                Check("reduit page cachee : revenir dessus ne reduit pas Scarlett", host.Check() == EngineWindow.InPlace && Filled(h));
 
                 PostMessage(h, FakeWindow.Move, IntPtr.Zero, IntPtr.Zero); Pump(300);
                 bool moved = !Filled(h); host.Check();
@@ -415,7 +416,7 @@ static class VodkaTests
                 {
                     Pump(wait);
                     int n = Sizes(); host.RefreshLayout(); twice &= Sizes() == n + 1;
-                    n = Sizes(); undone &= host.Check() == VodkaWindow.InPlace && Sizes() == n + 1 && Filled(h);
+                    n = Sizes(); undone &= host.Check() == EngineWindow.InPlace && Sizes() == n + 1 && Filled(h);
                 }
                 int end = Sizes(); Pump(1000); host.RefreshLayout(); host.Check();
                 Check("VODKA recoit deux changements de taille une fois charge, puis plus rien", early && twice && undone && Sizes() == end && Filled(h), $"{early} {twice} {undone} {start}->{end}");
@@ -423,7 +424,7 @@ static class VodkaTests
                 Drop(); Embed(h, p.Id);
                 PostMessage(h, FakeWindow.Edge, IntPtr.Zero, IntPtr.Zero); Pump(300);
                 bool gap = !ContentFilled(h); host.Check();
-                Check("bord vide autour de VODKA : son contenu remplit quand meme la page", gap && ContentFilled(h) && host.Check() == VodkaWindow.InPlace && ContentFilled(h));
+                Check("bord vide autour de VODKA : son contenu remplit quand meme la page", gap && ContentFilled(h) && host.Check() == EngineWindow.InPlace && ContentFilled(h));
                 w.Width += 40; w.UpdateLayout(); Pump(100);
                 Check("bord vide : toujours juste apres un redimensionnement", ContentFilled(h));
 
@@ -442,10 +443,10 @@ static class VodkaTests
                 seen = host.Check();
                 w.Width += 60; w.UpdateLayout();
                 host.Restore(); host.Detach();
-                Check("VODKA fige : Scarlett ne se fige pas", seen == VodkaWindow.Frozen && t.ElapsedMilliseconds < 1500, seen + " " + t.ElapsedMilliseconds + " ms");
+                Check("VODKA fige : Scarlett ne se fige pas", seen == EngineWindow.Frozen && t.ElapsedMilliseconds < 1500, seen + " " + t.ElapsedMilliseconds + " ms");
                 Check("VODKA fige : il reste integre au lieu d'etre detruit", host.Attached);
                 Pump(4500);
-                Check("VODKA degele : de nouveau bien place", host.Check() == VodkaWindow.InPlace && ContentFilled(h));
+                Check("VODKA degele : de nouveau bien place", host.Check() == EngineWindow.InPlace && ContentFilled(h));
 
                 PostMessage(h, FakeWindow.Freeze, new IntPtr(2500), IntPtr.Zero); Pump(200);
                 b.Child = null; host.Dispose(); Pump(3000);
@@ -466,7 +467,7 @@ static class VodkaTests
             finally { if (!p.HasExited) p.Kill(); }
 
             p = Start("--fenetre \"Erreur WebView\"", out line);
-            try { Check("une boite d'erreur n'est pas integree", VodkaHost.FindWindow(p.Id) == IntPtr.Zero); } finally { p.Kill(); }
+            try { Check("une boite d'erreur n'est pas integree", EngineHost.FindWindow(p.Id, FakeWindow.Tauri) == IntPtr.Zero); } finally { p.Kill(); }
 
             foreach (var release in new[] { true, false })
             {
@@ -495,9 +496,9 @@ static class VodkaTests
         public static void CrashHost(int pid, bool release)
         {
             var (w, b) = Host();
-            var host = new VodkaHost(); b.Child = host; w.UpdateLayout();
-            bool ok = host.Attach(VodkaHost.FindWindow(pid), pid);
-            if (release) AppDomain.CurrentDomain.UnhandledException += (s, e) => { VodkaHost.ReleaseOnCrash(); Process.GetCurrentProcess().Kill(); };
+            var host = new EngineHost(); b.Child = host; w.UpdateLayout();
+            bool ok = host.Attach(EngineHost.FindWindow(pid, FakeWindow.Tauri), pid);
+            if (release) AppDomain.CurrentDomain.UnhandledException += (s, e) => { EngineHost.ReleaseOnCrash(); Process.GetCurrentProcess().Kill(); };
             Console.WriteLine(ok); Console.Out.Flush();
             Pump(200);
             if (!release) Process.GetCurrentProcess().Kill();

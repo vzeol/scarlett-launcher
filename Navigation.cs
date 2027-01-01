@@ -6,12 +6,12 @@ using System.Linq;
 namespace ScarlettLauncher;
 
 // Chaque page porte le nom de son element XAML.
-public enum Page { Home, Larp, VodkaPage, Upd, Set, Journal, Setup }
+public enum Page { Home, Larp, EnginePage, Upd, Set, Journal, Setup }
 
 // Onglets des reglages.
-public enum Tab { Game, Keys, Launcher, Hardware, Scarlett }
+public enum Tab { Launcher, Scarlett }
 
-// Trois pages principales : l'accueil commun, larp et VODKA. Les autres s'ouvrent par-dessus, et « Retour » ramene
+// Trois pages principales : l'accueil commun, larp et la fenetre d'un moteur invite. Les autres s'ouvrent par-dessus, et « Retour » ramene
 // a la page d'ou elles ont ete ouvertes.
 public sealed class Navigation
 {
@@ -21,7 +21,7 @@ public sealed class Navigation
     // Page des versions ouverte depuis l'assistant : on y revient apres l'installation.
     public bool FromSetup => Current == Page.Upd && trail.Count > 0 && trail.Peek() == Page.Setup;
 
-    public static bool IsMain(Page p) => p is Page.Home or Page.Larp or Page.VodkaPage;
+    public static bool IsMain(Page p) => p is Page.Home or Page.Larp or Page.EnginePage;
 
     // Page principale : le chemin repart de zero.
     public void Go(Page p)
@@ -39,15 +39,15 @@ public sealed class Navigation
         Current = p;
     }
 
-    // La fenetre VODKA a pu se fermer entre-temps : dans ce cas, retour a l'accueil commun.
-    public void Back(bool vodkaAttached)
+    // La fenetre du moteur a pu se fermer entre-temps : dans ce cas, retour a l'accueil commun.
+    public void Back(bool engineAttached)
     {
         var p = trail.Count > 0 ? trail.Pop() : Page.Home;
-        Go(p == Page.VodkaPage && !vodkaAttached ? Page.Home : p);
+        Go(p == Page.EnginePage && !engineAttached ? Page.Home : p);
     }
 }
 
-public enum EngineStatus { NotInstalled, GameMissing, Playing, SessionOpen, OwnWindow, Checking, CheckFailed, UpdateAvailable, ReplaceAvailable, UpToDate, Final, UnknownVersion }
+public enum EngineStatus { NotInstalled, GameMissing, Playing, SessionOpen, OwnWindow, Checking, CheckFailed, UpdateAvailable, ReplaceAvailable, UpToDate, Final, SelfUpdated, UnknownVersion }
 
 public static class EngineStatuses
 {
@@ -69,4 +69,11 @@ public static class EngineStatuses
         : offer == VodkaOffer.SelfUpdating ? EngineStatus.ReplaceAvailable
         : scarlettCopy ? EngineStatus.Final // VODKA n'est plus developpe : il n'y aura pas de version suivante
         : EngineStatus.UnknownVersion;
+
+    public static EngineStatus SelfUpdating(bool running, bool embedded, bool launcherOpen, bool installed) =>
+        running ? EngineStatus.Playing
+        : embedded ? EngineStatus.SessionOpen
+        : launcherOpen ? EngineStatus.OwnWindow
+        : !installed ? EngineStatus.NotInstalled
+        : EngineStatus.SelfUpdated;
 }

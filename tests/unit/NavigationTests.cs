@@ -25,8 +25,8 @@ static class NavigationTests
         n.Back(false); Is("retour a l'assistant", n.Current, Page.Setup);
         n.Back(false); Is("puis a l'accueil", n.Current, Page.Home);
 
-        n.Go(Page.VodkaPage); n.Open(Page.Set); n.Back(true);
-        Is("VODKA toujours ouvert : retour a sa page", n.Current, Page.VodkaPage);
+        n.Go(Page.EnginePage); n.Open(Page.Set); n.Back(true);
+        Is("VODKA toujours ouvert : retour a sa page", n.Current, Page.EnginePage);
         n.Open(Page.Set); n.Back(false);
         Is("VODKA ferme entre-temps : retour a l'accueil", n.Current, Page.Home);
         n.Back(false); Is("retour sans chemin : accueil", n.Current, Page.Home);
@@ -50,6 +50,12 @@ static class NavigationTests
         Is("VODKA plus ancien", EngineStatuses.Vodka(false, false, false, true, VodkaOffer.Older, false), EngineStatus.UpdateAvailable);
         Is("VODKA officiel", EngineStatuses.Vodka(false, false, false, true, VodkaOffer.SelfUpdating, false), EngineStatus.ReplaceAvailable);
         Is("VODKA de Scarlett", EngineStatuses.Vodka(false, false, false, true, none, true), EngineStatus.Final);
+
+        Is("WingVIn absent", EngineStatuses.SelfUpdating(running: false, embedded: false, launcherOpen: false, installed: false), EngineStatus.NotInstalled);
+        Is("WingVIn en jeu", EngineStatuses.SelfUpdating(true, true, true, true), EngineStatus.Playing);
+        Is("WingVIn integre", EngineStatuses.SelfUpdating(false, true, true, true), EngineStatus.SessionOpen);
+        Is("WingVIn dans sa fenetre", EngineStatuses.SelfUpdating(false, false, true, true), EngineStatus.OwnWindow);
+        Is("WingVIn installe", EngineStatuses.SelfUpdating(false, false, false, true), EngineStatus.SelfUpdated);
 
         Is("0.9.1 : a mettre a jour", Vodka.OfferFor("v0.9.1", false), VodkaOffer.Older);
         Is("0.9.2-rc.1 : a mettre a jour", Vodka.OfferFor("v0.9.2-rc.1", false), VodkaOffer.Older);

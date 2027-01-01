@@ -1,4 +1,4 @@
-// Fausse fenetre du launcher de VODKA : meme classe Win32 que la vraie, meme mode DPI (FakeVodka.manifest).
+// Fausse fenetre du launcher de VODKA (ou de WingVIn, si le programme porte ce nom) : meme classe Win32 que la vraie, meme mode DPI (FakeVodka.manifest).
 // Transparente et hors ecran tant qu'elle est independante ; affiche son PID et un compteur une fois integree.
 using System;
 using System.Diagnostics;
@@ -34,6 +34,7 @@ static class FakeVodka
     static readonly int Pid = Process.GetCurrentProcess().Id;
     static IntPtr label;
     static int clicks;
+    static string how = "";
 
     static void Clicked() { clicks++; Refresh(); }
     static void Refresh() { SetWindowText(label, "PID " + Pid + "  -  clics : " + clicks); }
@@ -49,6 +50,10 @@ static class FakeVodka
             case Maximize: SetWindowLong(h, -16, Style | Visible); ShowWindow(h, 3); return IntPtr.Zero;
             case 0x0111: Clicked(); return IntPtr.Zero; // WM_COMMAND : le bouton Compter
             case 0x0047: SetLayeredWindowAttributes(h, 0, (byte)(GetAncestor(h, 1) == GetDesktopWindow() ? 0 : 255), 2); break; // WM_WINDOWPOSCHANGED
+            case 0x0010: // WM_CLOSE : certains launchers finissent d'abord un travail (« stay »), ou se rangent a cote de l'heure (« tray »)
+                if (how == "stay") return IntPtr.Zero;
+                if (how == "tray") { ShowWindow(h, 0); return IntPtr.Zero; }
+                break;
             case 0x0002: PostQuitMessage(0); return IntPtr.Zero;
         }
         return DefWindowProc(h, m, w, l);
@@ -56,17 +61,19 @@ static class FakeVodka
 
     static void Main()
     {
-        var dir = Path.GetDirectoryName(Process.GetCurrentProcess().MainModule.FileName);
+        var exe = Process.GetCurrentProcess().MainModule.FileName;
+        bool wing = Path.GetFileName(exe) == "WingVIn.exe";
+        var dir = Path.GetDirectoryName(exe);
         Thread.Sleep(400); // la vraie fenetre arrive aussi un peu apres le processus
         var mode = Path.Combine(dir, "fake-mode.txt");
-        var how = File.Exists(mode) ? File.ReadAllText(mode).Trim() : "";
+        how = File.Exists(mode) ? File.ReadAllText(mode).Trim() : "";
         if (how == "crash") Environment.Exit(1);
         new Thread(() => { Thread.Sleep(15 * 60 * 1000); Environment.Exit(2); }) { IsBackground = true }.Start(); // filet de securite
 
-        var c = new Class { Proc = Keep, Name = "Tauri Window", Brush = (IntPtr)6 }; // fond COLOR_WINDOW
+        var c = new Class { Proc = Keep, Name = wing ? "Window Class" : "Tauri Window", Brush = (IntPtr)6 }; // fond COLOR_WINDOW
         RegisterClass(ref c);
         // LAYERED, TOOLWINDOW, NOACTIVATE : ni barre des taches ni prise du focus.
-        var h = CreateWindowEx(0x00080000 | 0x80 | 0x08000000, c.Name, "VODKA (faux launcher de test)", Style, -7000, 100, 1000, 700, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+        var h = CreateWindowEx(0x00080000 | 0x80 | 0x08000000, c.Name, (wing ? "WingVIn" : "VODKA") + " (faux launcher de test)", Style, -7000, 100, 1000, 700, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
         SetLayeredWindowAttributes(h, 0, 0, 2);
         label = CreateWindowEx(0, "STATIC", "", Child | Visible, 20, 20, 400, 24, h, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
         CreateWindowEx(0, "BUTTON", "Compter", Child | Visible, 20, 60, 160, 36, h, (IntPtr)1, IntPtr.Zero, IntPtr.Zero);

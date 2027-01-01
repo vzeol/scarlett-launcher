@@ -1,5 +1,5 @@
 // Imitation minimale du comportement attendu : sert uniquement a verifier le testeur (run-tests.ps1 -Mock).
-// Utilise le vrai VodkaHost.cs. N'utilise que les dossiers sous SCARLETT_TEST_HOME.
+// Utilise le vrai EngineHost.cs. N'utilise que les dossiers sous SCARLETT_TEST_HOME.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -23,7 +23,7 @@ sealed class Mock : Window
     readonly Border vodkaPage = new();
     CheckBox remember;
     string setOrigin = "home", jrnOrigin = "home", page = "home";
-    ScarlettLauncher.VodkaHost host; Process proc; bool opening;
+    ScarlettLauncher.EngineHost host; Process proc; bool opening;
 
     string VDir => Path.Combine(TestHome, "Local", "VODKA");
     string LarpDir => Directory.Exists(Path.Combine(Dir, "larp")) ? Directory.GetDirectories(Path.Combine(Dir, "larp")).FirstOrDefault() : null;
@@ -44,7 +44,7 @@ sealed class Mock : Window
         remember.Unchecked += (s, e) => Put("Engine", "ask");
         var follow = new CheckBox { Name = "FollowChk", Content = "Copier", IsChecked = (bool)cfg["SaveFollows"] };
         follow.Checked += (s, e) => Put("SaveFollows", true); follow.Unchecked += (s, e) => Put("SaveFollows", false);
-        nav.Children.Add(B("VodkaBack", "Retour", () => Go("home"))); nav.Children.Add(B("VodkaSeparate", "Separer", () => { Release(); Go("home"); }));
+        nav.Children.Add(B("EngineBack", "Retour", () => Go("home"))); nav.Children.Add(B("EngineSeparate", "Separer", () => { Release(); Go("home"); }));
         P("home", B("LarpCard", "larp", () => { Put("Engine", remember.IsChecked == true ? "larp" : "ask"); Go(LarpDir == null ? "setup" : "larp"); }), B("VodkaCard", "VODKA", () => { _ = OpenVodka(); }), remember, follow, note);
         var play = B("PlayBtn", "▶  Jouer", () => { if (Get("LastEngine") == "vodka") Carry(VSaves, LSaves); Put("LastEngine", "larp"); });
         P("larp", B("LarpBack", "Retour", () => Go("home")), play, B("VerBtn", "version", () => { }), B("UpdPill", "a jour", () => Go("upd")), new TextBlock { Name = "Status", Text = "Prêt" });
@@ -105,9 +105,9 @@ sealed class Mock : Window
             if (proc == null || proc.HasExited) proc = Process.Start(Path.Combine(VDir, "vodka-launcher.exe"));
             for (int i = 0; i < 50 && !proc.HasExited; i++)
             {
-                var h = ScarlettLauncher.VodkaHost.FindWindow(proc.Id);
+                var h = ScarlettLauncher.EngineHost.FindWindow(proc.Id, "Tauri Window");
                 if (h == IntPtr.Zero) { await Task.Delay(100); continue; }
-                host = new ScarlettLauncher.VodkaHost(); vodkaPage.Child = host; Go("vodka"); UpdateLayout();
+                host = new ScarlettLauncher.EngineHost(); vodkaPage.Child = host; Go("vodka"); UpdateLayout();
                 if (!host.Attach(h, proc.Id)) { Release(); Go("home"); note.Text = "Attach refuse"; }
                 return;
             }

@@ -6,11 +6,12 @@ using System.Windows.Interop;
 
 namespace ScarlettLauncher;
 
-// Ce que VODKA a fait de sa fenetre depuis la derniere verification.
-enum VodkaWindow { Gone, InPlace, Minimized, Maximized, Frozen }
+// Ce que le moteur (VODKA, WingVIn, Suspect) a fait de la fenetre de son launcher depuis la derniere verification.
+// Ci-dessous, « VODKA » vaut pour tous : tout a ete mis au point avec lui.
+enum EngineWindow { Gone, InPlace, Minimized, Maximized, Frozen }
 
 // WPF possede le conteneur. Le processus externe reste proprietaire de sa fenetre.
-sealed class VodkaHost : HwndHost
+sealed class EngineHost : HwndHost
 {
     const int StyleIndex = -16;
     const int Child = 0x40000000, Popup = unchecked((int)0x80000000);
@@ -19,7 +20,6 @@ sealed class VodkaHost : HwndHost
     const int StateBits = 0x01000000 | 0x20000000; // MAXIMIZE, MINIMIZE
     const uint ResizeFlags = 0x0004 | 0x0010 | 0x0020; // NOZORDER, NOACTIVATE, FRAMECHANGED
     const int MaxEdge = 32; // pixels
-    const string TauriClass = "Tauri Window";
     IntPtr container, window;
     int originalStyle;
     Placement originalPlacement;
@@ -50,10 +50,12 @@ sealed class VodkaHost : HwndHost
     [DllImport("user32.dll")] static extern IntPtr SetParent(IntPtr hwnd, IntPtr parent);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
     [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr hwnd, int index);
+    [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr hwnd);
     [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr hwnd, int index, int style);
     [DllImport("user32.dll")] static extern bool GetWindowPlacement(IntPtr hwnd, ref Placement placement);
     [DllImport("user32.dll")] static extern bool SetWindowPlacement(IntPtr hwnd, ref Placement placement);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hwnd, int command);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr hwnd);
@@ -101,14 +103,14 @@ sealed class VodkaHost : HwndHost
     bool frozen; // derniere reponse connue : pendant un redimensionnement, on n'attend VODKA qu'une fois
 
     // A appeler regulierement quand la page est visible : remet la fenetre en place et dit ce que VODKA voulait faire.
-    public VodkaWindow Check()
+    public EngineWindow Check()
     {
-        if (!Attached) return VodkaWindow.Gone;
-        if (!Responding) return VodkaWindow.Frozen;
-        if (IsIconic(window)) { PutInPlace(); return VodkaWindow.Minimized; }
-        if (IsZoomed(window)) { PutInPlace(); return VodkaWindow.Maximized; }
+        if (!Attached) return EngineWindow.Gone;
+        if (!Responding) return EngineWindow.Frozen;
+        if (IsIconic(window)) { PutInPlace(); return EngineWindow.Minimized; }
+        if (IsZoomed(window)) { PutInPlace(); return EngineWindow.Maximized; }
         if (!Aligned || (GetWindowLong(window, StyleIndex) & Child) == 0) PutInPlace();
-        return VodkaWindow.InPlace;
+        return EngineWindow.InPlace;
     }
 
     // VODKA choisit son zoom d'apres la taille de sa fenetre, au demarrage puis quand elle change. Integree avant que sa page
@@ -154,18 +156,19 @@ sealed class VodkaHost : HwndHost
 
     static int ChildStyle(int style) => (style & ~(Popup | Frame | StateBits)) | Child | ClipSiblings;
 
-    public static IntPtr FindWindow(int pid)
+    public static IntPtr FindWindow(int pid, string windowClass)
     {
         var result = IntPtr.Zero;
         var name = new StringBuilder(128);
         EnumWindows((hwnd, param) =>
         {
+            double scale = GetDpiForWindow(hwnd) / 96.0; // le logo que Suspect montre avant sa fenetre reste trop petit, meme sur un ecran a 300 %
             if (GetWindowThreadProcessId(hwnd, out var owner) == 0 || owner != pid || !IsWindowVisible(hwnd)
-                || GetParent(hwnd) != IntPtr.Zero || !GetClientRect(hwnd, out var size) || size.Right < 320 || size.Bottom < 240)
+                || GetParent(hwnd) != IntPtr.Zero || !GetClientRect(hwnd, out var size) || size.Right < 320 * scale || size.Bottom < 240 * scale)
                 return true;
             // Seulement la vraie fenetre : une boite d'erreur de VODKA reste une fenetre a part.
             GetClassName(hwnd, name, name.Capacity);
-            if (name.ToString() != TauriClass) return true;
+            if (name.ToString() != windowClass) return true;
             result = hwnd;
             return false;
         }, IntPtr.Zero);
@@ -233,6 +236,12 @@ sealed class VodkaHost : HwndHost
         if (Attached && Responding) SetFocus(window);
     }
 
+    // Comme son propre bouton « fermer » : a lui de quitter, de finir ce qu'il fait ou de poser une question.
+    public void AskToClose()
+    {
+        if (Attached) PostMessage(window, 0x0010, IntPtr.Zero, IntPtr.Zero); // WM_CLOSE
+    }
+
     // Rend sa fenetre a VODKA. Si VODKA est fige, elle reste dans Scarlett (Attached reste vrai).
     public void Detach()
     {
@@ -248,13 +257,16 @@ sealed class VodkaHost : HwndHost
 
     void GiveBack()
     {
-        SetWindowLong(window, StyleIndex, originalStyle);
+        // Il s'est cache lui-meme (range a cote de l'heure, par exemple) : il le reste.
+        bool hidden = (GetWindowLong(window, StyleIndex) & Visible) == 0;
+        SetWindowLong(window, StyleIndex, hidden ? originalStyle & ~Visible : originalStyle);
+        if (hidden) originalPlacement.ShowCommand = 0; // SW_HIDE
         SetWindowPlacement(window, ref originalPlacement);
         SetWindowPos(window, IntPtr.Zero, 0, 0, 0, 0, ResizeFlags | 0x0001 | 0x0002);
     }
 
     // Plantage de Scarlett : Windows detruirait la fenetre de VODKA avec la sienne. (Rien a faire si Scarlett est tue de force.)
-    static VodkaHost current;
+    static EngineHost current;
     public static void ReleaseOnCrash() => current?.Detach();
 }
 

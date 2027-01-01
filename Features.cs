@@ -42,13 +42,15 @@ public partial class MainWin
             CaptionHeight = 40, ResizeBorderThickness = new Thickness(6),
             GlassFrameThickness = new Thickness(0), CornerRadius = new CornerRadius(0), UseAeroCaptionButtons = false,
         });
-        foreach (var n in new[] { "MinBtn", "MaxBtn", "CloseBtn", "VodkaBack", "VodkaSeparate" }) WindowChrome.SetIsHitTestVisibleInChrome(F<Button>(n), true);
+        foreach (var n in new[] { "MinBtn", "MaxBtn", "CloseBtn", "EngineBack", "EngineSeparate" }) WindowChrome.SetIsHitTestVisibleInChrome(F<Button>(n), true);
         MinWidth = FitWidth(540); MinHeight = FitHeight(600);
         Width = FitWidth(cfg.WinW > 0 ? cfg.WinW : 780);
         Height = FitHeight(cfg.WinH > 0 ? cfg.WinH : 900);
         if (Program.Capturing) ShowInTaskbar = false; // pas de fermeture par erreur depuis la barre des taches
 #if TEST
         WindowStartupLocation = WindowStartupLocation.Manual; Left = -6000; ShowActivated = false; ShowInTaskbar = false;
+#else
+        if (!Program.Capturing) Loaded += (s, e) => KeepTitleOnScreen();
 #endif
         if (cfg.WinMax) WindowState = WindowState.Maximized;
         F<Button>("MaxBtn").Click += (s, e) => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
@@ -66,6 +68,18 @@ public partial class MainWin
             cfg.WinW = Math.Round(b.Width); cfg.WinH = Math.Round(b.Height);
             cfg.Save();
         };
+    }
+
+    // Ecrans avec des echelles differentes : la fenetre est centree avec l'echelle de l'ecran principal, et sa barre de titre peut
+    // se retrouver au-dessus de l'ecran. On la recentre alors sur le sien.
+    void KeepTitleOnScreen()
+    {
+        if (WindowState != WindowState.Normal) return;
+        var area = System.Windows.Forms.Screen.FromHandle(new System.Windows.Interop.WindowInteropHelper(this).Handle).WorkingArea; // pixels
+        var title = PointToScreen(new Point(0, 0));
+        if (title.Y >= area.Top && title.Y < area.Bottom - 40) return;
+        double scale = VisualTreeHelper.GetDpi(this).DpiScaleY;
+        Top = (area.Top + Math.Max(0, (area.Height - ActualHeight * scale) / 2)) / scale;
     }
 
     // ---------------- Assistant de premier lancement
@@ -90,21 +104,10 @@ public partial class MainWin
         Step(p, 2, "Ta carte graphique", gpuOk ? $"{gpu.Name} : les versions {(Vendor == "amd" ? "AMD" : Vendor == "intel" ? "Intel Arc" : "NVIDIA")} de larp seront utilisées."
             : $"{gpu.Name} : carte non prise en charge officiellement. Tu peux forcer AMD ou NVIDIA dans les réglages.", gpuOk, null, null);
 
-        Step(p, 3, "larp, le moteur qui fait tourner le jeu", cur != null ? $"Installé : {cur.Label}" : "Pas encore installé. Le launcher télécharge la bonne version pour ta carte.",
+        Step(p, 3, "larp, le moteur qui fait tourner le jeu", cur != null ? $"Installé : {cur.Label}. La qualité de l'image se règle dans le jeu, avec F10." : "Pas encore installé. Le launcher télécharge la bonne version pour ta carte.",
             cur != null, cur != null ? null : "Installer larp", async () => { Open(Page.Upd); await CheckUpdates(); });
 
-        bool presetOk = new[] { "bas", "moyen", "eleve", "ultra" }.Contains(cfg.Preset);
-        var card = StepCard(p, 4, "Qualité graphique", $"Le préréglage marqué « conseillé » est adapté à ton PC ({PcProfile.RecommendReason(gpu, cpu, Pc)}). Tu pourras affiner plus tard.", presetOk);
-        var w = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
-        foreach (var (id, label) in new[] { ("bas", "Bas"), ("moyen", "Moyen"), ("eleve", "Élevé"), ("ultra", "Ultra") })
-        {
-            var rb = new RadioButton { Content = label + (id == Recommended ? "  (conseillé)" : ""), GroupName = "setup_preset", Style = (Style)root.FindResource("Pill"), IsChecked = cfg.Preset == id };
-            rb.Checked += (s, e) => { ChoosePreset(id); if (!presetOk) Dispatcher.BeginInvoke(new Action(RefreshSetup)); };
-            w.Children.Add(rb);
-        }
-        card.Children.Add(w);
-
-        Step(p, 5, "Raccourci sur le bureau", HasShortcut ? "Le launcher s'ouvre depuis ton bureau." : "Pour ouvrir le launcher sans aller le chercher dans ses dossiers.",
+        Step(p, 4, "Raccourci sur le bureau", HasShortcut ? "Le launcher s'ouvre depuis ton bureau." : "Pour ouvrir le launcher sans aller le chercher dans ses dossiers.",
             HasShortcut, HasShortcut ? null : "Créer le raccourci", () => { SetShortcut(true); RefreshSetup(); });
 
         var go = new Button { Content = "Terminer : ouvrir larp  →", Style = (Style)root.FindResource("Btn"), Foreground = Brushes.White, Padding = new Thickness(26, 12, 26, 12), FontSize = 15, Margin = new Thickness(0, 22, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, IsEnabled = gameErr == null && cur != null };
@@ -152,9 +155,9 @@ public partial class MainWin
     void BuildJournalButtons()
     {
         var w = F<WrapPanel>("JrnButtons");
-        SmallBtn("Dépannage", OpenTroubleshooting, w);
         SmallBtn("Créer un rapport de bug (zip)", async () => await MakeReport(), w);
         SmallBtn("Ouvrir le dossier des logs", () => { if (cur != null) { Directory.CreateDirectory(cur.LogsDir); Process.Start("explorer.exe", $"\"{cur.LogsDir}\""); } }, w);
+        SmallBtn("Guide de dépannage de larp", () => OpenShell(LarpGuide), w);
         Button filter = null;
         filter = SmallBtn("Erreurs seulement", () =>
         {
@@ -167,7 +170,7 @@ public partial class MainWin
     void RefreshJournal(bool force)
     {
         var sub = F<TextBlock>("JrnSub");
-        if (cur == null) { sub.Text = "Aucune version de larp installée : pas encore de journal. VODKA a les siens dans sa propre fenêtre."; F<TextBlock>("JrnText").Text = ""; return; }
+        if (cur == null) { sub.Text = "Aucune version de larp installée : pas encore de journal. Les autres moteurs ont les leurs dans leur propre fenêtre."; F<TextBlock>("JrnText").Text = ""; return; }
         var err = Path.Combine(cur.LogsDir, "play.log.err");
         var main = Path.Combine(cur.LogsDir, "play.log");
         var file = File.Exists(err) && (!File.Exists(main) || File.GetLastWriteTime(err) >= File.GetLastWriteTime(main)) ? err : main;
@@ -183,7 +186,7 @@ public partial class MainWin
             text = Encoding.UTF8.GetString(buf, 0, got);
         }
         catch { return; }
-        var lines = text.Replace("\r", "").Split('\n').Skip(1)
+        var lines = Regex.Replace(text, @"\x1B\[[0-9;]*m", "").Replace("\r", "").Split('\n').Skip(1) // sans les codes de couleur de larp
             .Select(l => Regex.Replace(l, @"^\d{4}-\d\d-\d\dT(\d\d:\d\d:\d\d)\.\d+Z\s+", "$1  "))
             .Where(l => l.Trim() != "");
         if (journalErrorsOnly) lines = lines.Where(l => Regex.IsMatch(l, @"\b(WARN|ERROR|panic|crash|failed)\b", RegexOptions.IgnoreCase));
@@ -279,6 +282,29 @@ public partial class MainWin
         return dirs.Count;
     }
 
+    // ---------------- Arret du jeu sur une erreur : on le dit, et le journal est a un clic.
+    const string LarpGuide = Release.Home + "/src/branch/main/docs/troubleshooting-and-crashes.md";
+    bool closedByPlayer;
+    string failedExit, failedDir; // dernier arret sur une erreur, et la version de larp concernee
+    string launchError; // premiere ligne d'erreur du script de larp
+
+    void WatchLaunch(Process game)
+    {
+        launchError = null;
+        game.ErrorDataReceived += (s, e) => { if (game == gameProc && launchError == null && !string.IsNullOrWhiteSpace(e.Data)) launchError = Regex.Replace(e.Data.Trim(), @"^.*launch\.ps1 : ", ""); };
+        game.BeginErrorReadLine();
+    }
+
+    void NoteExit()
+    {
+        // Lance avant que Scarlett soit rouvert : on ne connait pas son code de sortie.
+        if (gameProc == null || !gameProc.HasExited || gameProc.ExitCode == 0 || closedByPlayer) return;
+        gameProc.WaitForExit(); // ses dernieres lignes d'erreur arrivent apres sa fin
+        failedDir = cur?.Dir;
+        if (launchError != null && cur != null && !(File.GetLastWriteTime(Path.Combine(cur.LogsDir, "play.log")) > launchedAt)) { failedExit = "larp n'a pas démarré : " + launchError; return; }
+        failedExit = $"{(unchecked((uint)gameProc.ExitCode) is 0x887A0005 or 0x887A0006 ? "La carte graphique a décroché" : "Le jeu s'est arrêté sur une erreur")} (code {(gameProc.ExitCode is > 0 and < 256 ? gameProc.ExitCode + "" : "0x" + gameProc.ExitCode.ToString("X8"))})";
+    }
+
     // ---------------- Fermeture propre, temps de jeu
     DateTime? sessionStart;
     string sessionFolder;
@@ -293,7 +319,7 @@ public partial class MainWin
         if (ok != MessageBoxResult.Yes) return;
         F<Button>("PlayBtn").IsEnabled = false;
         F<TextBlock>("Status").Text = "Fermeture du jeu…";
-        if (lastRun != null) lastRun.ForcedClose = true; // pas de fenetre "le jeu a plante" apres
+        closedByPlayer = true; // pas de « le jeu s'est arrete » apres
         foreach (var p in Ops.Larps())
         {
             try
@@ -307,16 +333,11 @@ public partial class MainWin
         RefreshPlay();
     }
 
-    bool presetPending;
-    Dictionary<string, string> picturePending;
-
     void OnRunningChanged(bool running)
     {
         if (running)
         {
             sessionStart = DateTime.Now; sessionFolder = cur?.Folder;
-            presetPending = cur != null && Ops.NotLaunched(cur);
-            picturePending = presetPending ? Ops.ReadPictureRaw(cur.SettingsIni) : null;
             if (cfg.DiscordStatus)
             {
                 Live.Target = "larp";
@@ -329,30 +350,7 @@ public partial class MainWin
             return;
         }
         Presence.Stop();
-        // Premier lancement d'une version : larp vient de creer ses reglages, on y remet les choix faits avant
-        // (ou le prereglage choisi s'il n'y en a pas).
-        if (presetPending && cur != null && !Ops.NotLaunched(cur))
-        {
-            try
-            {
-                if (Ops.PresetIds.Contains(cfg.Preset)) Ops.ApplyGraphics(cur, cfg, Vendor);
-                if (picturePending != null && picturePending.Count > 0) Ops.WritePicture(cur.SettingsIni, picturePending);
-            }
-            catch { }
-            RefreshAll();
-        }
-        else if (cur != null && !Ops.NotLaunched(cur))
-        {
-            // Fin de partie : un prereglage choisi pendant la partie est ecrit maintenant ; sinon on reprend
-            // ce que le joueur a change dans F10 (le launcher ne le remettra pas a l'ancienne valeur).
-            try
-            {
-                if (presetChangedWhileRunning && Ops.PresetIds.Contains(cfg.Preset)) { Ops.ApplyGraphics(cur, cfg, Vendor); ApplyPresetExtras(); }
-                else { Ops.ReadGraphicsInto(cur, cfg); cfg.Save(); }
-            }
-            catch { }
-        }
-        presetPending = false; picturePending = null;
+        NoteExit();
         if (sessionStart is DateTime t && sessionFolder != null)
         {
             var minutes = (DateTime.Now - t).TotalMinutes;
@@ -399,6 +397,9 @@ public partial class MainWin
         try { BackupSaves(true); } catch { }
     }
 
+    // Partie larp choisie a la main : celle d'un autre moteur ne doit pas la remplacer au prochain « Jouer », ni plus tard sans demander.
+    void LarpSavesChosen() { Saves.Forget(SaveSides().Select(s => s.TitleData)); cfg.LastEngine = "larp"; cfg.Save(); }
+
     void RestoreSaves()
     {
         if (cur == null) return;
@@ -409,411 +410,21 @@ public partial class MainWin
         var ok = MessageBox.Show($"Restaurer « {Path.GetFileName(dlg.FileName)} » dans « {cur.Folder} » ?\n\nTes saves actuelles sont d'abord mises de côté (rien n'est supprimé).",
             "Scarlett Launcher", MessageBoxButton.YesNo, MessageBoxImage.Question);
         if (ok != MessageBoxResult.Yes) return;
-        Ops.SetSavesAside(cur);
-        // Partie larp choisie a la main : elle ne doit pas etre remplacee par celle de VODKA au prochain "Jouer".
-        cfg.LastEngine = "larp"; cfg.Save();
-        using (var z = ZipFile.OpenRead(dlg.FileName))
-            foreach (var e in z.Entries.Where(e => e.Name != "" && (e.FullName.StartsWith("saves/") || e.FullName.StartsWith("storage/"))))
-            {
-                var dest = Path.Combine(cur.DataDir, e.FullName.Replace('/', '\\'));
-                Directory.CreateDirectory(Path.GetDirectoryName(dest));
-                e.ExtractToFile(dest, true);
-            }
+        try { Ops.RestoreSaves(cur, dlg.FileName, LarpSavesChosen); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { MessageBox.Show(ex.Message, "Scarlett Launcher : sauvegarde pas restaurée"); return; }
         MessageBox.Show("Sauvegarde restaurée.", "Scarlett Launcher");
         RefreshExtras();
     }
 
-    // ---------------- DualSense : branchee ? en USB ou en Bluetooth ?
-    // Sony = VID 054C ; DualSense = PID 0CE6, DualSense Edge = PID 0DF2.
-    // On ne regarde que les peripheriques HID presents (une manette appairee mais eteinte n'en a pas).
-    static string DetectDualSense()
+    // Reglage d'un fichier lu au demarrage du jeu.
+    static Ops.GameOption StartOption(string file, string key, string label, string help, string def, params string[] values)
     {
-        try
-        {
-            using var s = new System.Management.ManagementObjectSearcher(
-                "SELECT DeviceID FROM Win32_PnPEntity WHERE DeviceID LIKE 'HID%054C%'");
-            string found = null;
-            foreach (var o in s.Get())
-            {
-                var id = ((o["DeviceID"] as string) ?? "").ToUpperInvariant();
-                if (!id.Contains("PID_0CE6") && !id.Contains("PID&0CE6") && !id.Contains("PID_0DF2") && !id.Contains("PID&0DF2")) continue;
-                if (id.Contains("00001124-0000-1000-8000-00805F9B34FB") || id.Contains("VID&0002054C")) found ??= "Bluetooth";
-                else found = "USB";
-            }
-            return found;
-        }
-        catch { return null; }
+        var o = new Ops.GameOption { Key = key, Label = label, Help = help, File = file, Value = Ops.ReadFlat(file, key) ?? def, Values = values.ToList() };
+        if (!o.Values.Contains(o.Value)) o.Values.Insert(0, o.Value);
+        return o;
     }
 
-    string padState; DateTime padChecked;
-
-    void RefreshPad()
-    {
-        if (!switches.TryGetValue("rumble", out var cb) || !(cb.Parent is FrameworkElement row)) return;
-        if ((DateTime.Now - padChecked).TotalSeconds > 3) { padState = DetectDualSense(); padChecked = DateTime.Now; }
-        row.IsEnabled = padState != null;
-        row.Opacity = padState != null ? 1 : 0.45;
-        helps["rumble"].Text = padState switch
-        {
-            "USB" => "DualSense branchée en USB : les vibrations du jeu passent aussi dans L2 / R2.",
-            "Bluetooth" => "DualSense en Bluetooth : les gâchettes vibrent, mais les vibrations fines (haptiques) demandent un câble USB.",
-            _ => "Aucune DualSense détectée. Branche-la (USB ou Bluetooth) puis reviens sur cette page.",
-        };
-    }
-
-    // ---------------- Controles (controls.ini, lu au demarrage du jeu)
-    IEnumerable<Ops.GameOption> ControlOptions()
-    {
-        if (cur == null) yield break;
-        var file = Path.Combine(cur.Dir, "controls.ini");
-        var example = Path.Combine(cur.Dir, "controls.example.ini");
-        string Val(string key, string def) => Ops.ReadFlat(file, key) ?? Ops.ReadFlat(example, key) ?? def;
-        Ops.GameOption Opt(string key, string def, params string[] values)
-        {
-            var o = new Ops.GameOption { Key = key, File = file, Value = Val(key, def), Values = values.ToList(), NextStart = true };
-            if (!o.Values.Contains(o.Value)) o.Values.Insert(0, o.Value);
-            return o;
-        }
-        yield return Opt("vehicle_auto_center", "1", "1", "auto", "0");
-        yield return Opt("sensitivity", "1.0", "0.25", "0.5", "0.75", "1.0", "1.25", "1.5", "2", "3");
-        yield return Opt("invert_y", "0", "0", "1");
-        yield return Opt("keyboard_driving", "1", "1", "0");
-    }
-
-    void EnsureControlsFile(string path)
-    {
-        if (Path.GetFileName(path) != "controls.ini" || File.Exists(path)) return;
-        var example = Path.Combine(Path.GetDirectoryName(path), "controls.example.ini");
-        if (File.Exists(example)) File.Copy(example, path); else File.WriteAllText(path, "");
-    }
-
-    static string ShowValue(string key, string v) => key switch
-    {
-        "perf_overlay" => v == "0" ? "Non" : v == "mini" ? "Petit" : "Moyen",
-        "invert_y" or "keyboard_driving" or "wheel_invert" or "lmb_melee" => v == "1" ? "Oui" : v == "0" ? "Non" : v,
-        "vehicle_auto_center" => v == "1" ? "Oui" : v == "0" ? "Non" : v == "auto" ? "Auto" : v,
-        _ => FrValue(v),
-    };
-
-    // ---------------- Onglet "Touches" (controls.ini, lu au demarrage du jeu)
-    StackPanel keysPanel;
-
-    // Actions qu'on peut changer, dans l'ordre affiche. Les noms de touches sont ceux que larp comprend.
-    // ATTENTION : dans larp, les noms suivent les BOUTONS de la manette, pas l'action du jeu
-    // ("sprint" = bouton A = sauter, "jump" = X = corps a corps, "crouch" = L3 = courir, "reload" = B = s'accroupir).
-    // Les libelles ci-dessous disent ce que la touche fait vraiment en jeu (verifie dans mouse.rs de larp).
-    static readonly (string group, string key, string label)[] KeyActions =
-    {
-        ("DÉPLACEMENTS", "move_up", "Avancer"), ("DÉPLACEMENTS", "move_down", "Reculer"),
-        ("DÉPLACEMENTS", "move_left", "Aller à gauche"), ("DÉPLACEMENTS", "move_right", "Aller à droite"),
-        ("DÉPLACEMENTS", "crouch", "Courir (bouton L3)"), ("DÉPLACEMENTS", "sprint", "Sauter / grimper (bouton A)"),
-        ("DÉPLACEMENTS", "reload", "S'accroupir / retour (bouton B)"),
-        ("ACTIONS", "enter_vehicle", "Monter en véhicule / interagir (bouton Y)"), ("ACTIONS", "interact", "Croix droite (interactions)"),
-        ("ACTIONS", "jump", "Corps à corps (bouton X)"), ("ACTIONS", "melee", "Corps à corps : touche en plus"),
-        ("ACTIONS", "cover", "Couvert / objet suivant (bouton RB)"),
-        ("ACTIONS", "weapon_wheel", "Roue des armes (bouton LB)"), ("ACTIONS", "aim_key", "Viser (en plus du clic droit)"),
-        ("ACTIONS", "shoot_key", "Tirer (en plus du clic gauche)"), ("ACTIONS", "look_behind", "Regarder derrière (bouton R3)"),
-        ("ACTIONS", "focus", "Focus (les deux sticks enfoncés)"), ("ACTIONS", "view", "Changer de vue (bouton Vue)"),
-        ("MENUS", "map", "Carte"), ("MENUS", "menu", "Menu"), ("MENUS", "pause", "Pause"),
-        ("MENUS", "confirm", "Valider dans les menus"), ("MENUS", "cancel", "Retour dans les menus"),
-        ("MENUS", "dpad_up", "Croix directionnelle : haut"), ("MENUS", "dpad_down", "Croix directionnelle : bas"),
-        ("MENUS", "dpad_left", "Croix directionnelle : gauche"), ("MENUS", "dpad_right", "Croix directionnelle : droite"),
-        ("PLUS", "horn", "Klaxon (conduite au clavier)"), ("PLUS", "radio_wheel", "Radio (conduite au clavier)"),
-        ("PLUS", "headlights", "Phares (conduite au clavier)"), ("PLUS", "walk", "Marcher lentement (maintenir)"),
-    };
-
-    string KeysFile => Path.Combine(cur.Dir, "controls.ini");
-    static readonly string[] VehicleKeys = { "horn", "radio_wheel", "headlights" };
-
-    // larp accepte plusieurs noms pour une meme touche (SPACEBAR = SPACE, ESCAPE = ESC...) : on les compare
-    // sous leur nom court, celui que l'onglet ecrit. Liste reprise de parse_vk dans le code de larp.
-    static readonly Dictionary<string, string> KeyAliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-    {
-        ["SPACEBAR"] = "SPACE", ["CNTRL"] = "CTRL", ["CONTROL"] = "CTRL", ["LCONTROL"] = "LCTRL", ["LEFT_CTRL"] = "LCTRL", ["LEFTCTRL"] = "LCTRL",
-        ["RCONTROL"] = "RCTRL", ["RIGHT_CTRL"] = "RCTRL", ["RIGHTCTRL"] = "RCTRL", ["LEFT_SHIFT"] = "LSHIFT", ["LEFTSHIFT"] = "LSHIFT",
-        ["RIGHT_SHIFT"] = "RSHIFT", ["RIGHTSHIFT"] = "RSHIFT", ["MENU"] = "ALT", ["LMENU"] = "LALT", ["LEFT_ALT"] = "LALT", ["LEFTALT"] = "LALT",
-        ["RMENU"] = "RALT", ["RIGHT_ALT"] = "RALT", ["RIGHTALT"] = "RALT", ["RETURN"] = "ENTER", ["ESCAPE"] = "ESC", ["BACK"] = "BACKSPACE",
-        ["ARROW_UP"] = "UP", ["ARROW_DOWN"] = "DOWN", ["ARROW_LEFT"] = "LEFT", ["ARROW_RIGHT"] = "RIGHT", ["CAPS"] = "CAPSLOCK",
-        ["INS"] = "INSERT", ["DEL"] = "DELETE", ["PGUP"] = "PAGEUP", ["PGDN"] = "PAGEDOWN", ["MMB"] = "MOUSE3", ["XBUTTON1"] = "MOUSE4", ["XBUTTON2"] = "MOUSE5",
-    };
-    static string KeyNorm(string k)
-    {
-        k = (k ?? "").Trim();
-        if (k.StartsWith("NUMPAD", StringComparison.OrdinalIgnoreCase)) k = "NUM" + k.Substring(6);
-        return KeyAliases.TryGetValue(k, out var c) ? c : k.ToUpperInvariant();
-    }
-    static bool SameKey(string a, string b) => a != null && b != null && KeyNorm(a) == KeyNorm(b);
-    static string Ctx(string key) => VehicleKeys.Contains(key) ? "car:" : "";
-    bool keysMore;
-    Action<string> capturing;
-    Button captureBtn;
-
-    void RebuildKeys()
-    {
-        if (keysPanel == null || keysPanel.Visibility != Visibility.Visible) return;
-        EndCapture(null);
-        keysPanel.Children.Clear();
-        if (cur == null) return;
-        bool run = Running;
-        Target = keysPanel;
-        var body = new StackPanel { IsEnabled = !run };
-        keysPanel.Children.Add(body);
-        Target = body;
-
-        var file = KeysFile;
-        var example = Path.Combine(cur.Dir, "controls.example.ini");
-        string Get(string k) => File.Exists(file) ? Ops.ReadFlat(file, k) : Ops.ReadFlat(example, k);
-
-        // "Manette uniquement" coupe le clavier et la souris en jeu : les touches ci-dessous n'auraient aucun effet.
-        if (cfg.PadOnly)
-        {
-            var po = Muted("« Manette uniquement » est activé (onglet Installation et outils) : le clavier et la souris ne marchent pas en jeu, ces touches n'ont donc aucun effet. Décoche-le pour jouer au clavier.", body, 0);
-            po.TextWrapping = TextWrapping.Wrap;
-            po.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0xB4, 0x54));
-        }
-
-        // Clavier AZERTY encore en W A S D : on le signale tout en haut.
-        if (IsAzerty() && string.Equals(Get("move_up"), "W", StringComparison.OrdinalIgnoreCase) && string.Equals(Get("move_left"), "A", StringComparison.OrdinalIgnoreCase))
-        {
-            Section("CLAVIER AZERTY");
-            var az = Muted("Ton clavier est en AZERTY, mais larp est réglé pour un clavier QWERTY : pour avancer, il faut appuyer sur W. "
-                + "Ce bouton passe les déplacements en Z Q S D ; viser et se mettre à couvert, qui étaient sur Z et Q, passent sur W et A.", body, 0);
-            az.TextWrapping = TextWrapping.Wrap;
-            az.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0xB4, 0x54));
-            var aw = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
-            body.Children.Add(aw);
-            SmallBtn("Passer en Z Q S D (AZERTY)", ApplyAzerty, aw);
-        }
-
-        Section("SOURIS ET CAMÉRA");
-        foreach (var o in ControlOptions()) GameRow(o);
-        foreach (var o in MoreControlOptions()) if (keysMore) GameRow(o);
-
-        // Touches en double : signalees en orange.
-        var used = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
-        // Les touches "glisser un stick" (enigmes) ne sont pas affichees mais comptent : larp donne
-        // un bouton de souris a une seule action, elles peuvent donc voler celui d'une autre.
-        var hidden = new[] { ("", "left_stick_drag", "Énigmes : glisser le stick gauche"), ("", "right_stick_drag", "Énigmes : glisser le stick droit") };
-        // Les touches de conduite (klaxon, radio, phares) ne marchent qu'au volant : partager une touche
-        // avec une action a pied est voulu (G = marcher et klaxon, Q = couvert et radio), pas un doublon.
-        foreach (var a in KeyActions.Concat(hidden))
-            foreach (var k in (Get(a.Item2) ?? "").Split(',').Select(x => x.Trim()).Where(x => x != "" && !x.Equals("none", StringComparison.OrdinalIgnoreCase)))
-                (used.TryGetValue(Ctx(a.Item2) + KeyNorm(k), out var l) ? l : used[Ctx(a.Item2) + KeyNorm(k)] = new List<string>()).Add(a.Item3);
-
-        var profile = Get("profile");
-        foreach (var grp in new[] { "DÉPLACEMENTS", "ACTIONS", "MENUS", "PLUS" })
-        {
-            if (grp == "PLUS")
-            {
-                var wp = new WrapPanel { Margin = new Thickness(0, 14, 0, 0) };
-                body.Children.Add(wp);
-                SmallBtn(keysMore ? "▴  Moins d'options" : "▾  Plus d'options (conduite au clavier, marche lente, visée…)", () => { keysMore = !keysMore; RebuildKeys(); }, wp);
-                if (!keysMore) continue;
-            }
-            Section(grp == "PLUS" ? "PLUS D'OPTIONS" : grp);
-            if (grp == "DÉPLACEMENTS" && profile == "classic") Muted("Disposition « PC classique » choisie dans F10. Changer une touche la passe en disposition personnalisée.", body, 0);
-            foreach (var a in KeyActions.Where(x => x.group == grp))
-            {
-                var val = Get(a.key);
-                var dup = (val ?? "").Split(',').Select(x => Ctx(a.key) + KeyNorm(x)).Where(x => used.TryGetValue(x, out var l) && l.Count > 1)
-                    .SelectMany(x => used[x]).Where(l => l != a.label).Distinct().ToList();
-                KeyRow(a.key, a.label, val, dup.Count > 0 ? "Même touche que : " + string.Join(", ", dup) : null);
-            }
-        }
-
-        Section("REMETTRE À ZÉRO");
-        Muted("Remet toutes les touches comme à l'origine. La sensibilité et les réglages de caméra sont gardés.", body, 0);
-        var rw = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
-        body.Children.Add(rw);
-        SmallBtn("Remettre les touches d'origine", ResetKeys, rw);
-    }
-
-    IEnumerable<Ops.GameOption> MoreControlOptions()
-    {
-        var file = KeysFile;
-        var example = Path.Combine(cur.Dir, "controls.example.ini");
-        string Val(string key, string def) => Ops.ReadFlat(file, key) ?? Ops.ReadFlat(example, key) ?? def;
-        Ops.GameOption Opt(string key, string def, params string[] values)
-        {
-            var o = new Ops.GameOption { Key = key, File = file, Value = Val(key, def), Values = values.ToList(), NextStart = true };
-            if (!o.Values.Contains(o.Value)) o.Values.Insert(0, o.Value);
-            return o;
-        }
-        yield return Opt("wheel_invert", "0", "0", "1");
-        yield return Opt("ads_sensitivity", "1.0", "0.25", "0.5", "0.75", "1.0", "1.25", "1.5", "2.0");
-        yield return Opt("lmb_melee", "0", "0", "1");
-    }
-
-    // ---- AZERTY : larp lit les touches par la lettre imprimee (GetAsyncKeyState), et ses touches
-    // d'origine sont faites pour un clavier QWERTY (W A S D). On propose d'echanger W<->Z et A<->Q
-    // partout : avancer = Z, gauche = Q, et ce qui etait sur Z / Q (viser, couvert) passe sur W / A,
-    // aux memes places sous les doigts.
-    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
-    static extern bool GetKeyboardLayoutName(StringBuilder klid);
-
-    static bool IsAzerty()
-    {
-        try
-        {
-            var sb = new StringBuilder(9);
-            if (!GetKeyboardLayoutName(sb)) return false;
-            // Francais (France), Belge (point), Belge (virgule).
-            return new[] { "0000040C", "0000080C", "0001080C" }.Contains(sb.ToString().ToUpperInvariant());
-        }
-        catch { return false; }
-    }
-
-    static string SwapAzerty(string v) => string.Join(", ", v.Split(',').Select(x => x.Trim()).Where(x => x != "").Select(x => x.ToUpperInvariant() switch
-    {
-        "W" => "Z", "Z" => "W", "A" => "Q", "Q" => "A", _ => x,
-    }));
-
-    void ApplyAzerty()
-    {
-        if (cur == null || Running) return;
-        try
-        {
-            EnsureControlsFile(KeysFile);
-            foreach (var a in KeyActions)
-            {
-                var v = Ops.ReadFlat(KeysFile, a.key);
-                if (!string.IsNullOrWhiteSpace(v)) Ops.WriteFlat(KeysFile, a.key, SwapAzerty(v));
-            }
-            Ops.WriteFlat(KeysFile, "profile", "custom");
-        }
-        catch (Exception ex) { Error(ex.Message); }
-        RebuildKeys();
-    }
-
-    void KeyRow(string key, string label, string val, string warn)
-    {
-        var g = new Grid { Margin = new Thickness(0, 2, 0, 6) };
-        g.ColumnDefinitions.Add(new ColumnDefinition());
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        sp.Children.Add(new TextBlock { Text = label, FontSize = 14 });
-        if (warn != null) { var w = Muted(warn, sp, 2); w.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0xB4, 0x54)); }
-        g.Children.Add(sp);
-        var b = new Button { Content = KeyText(val), Style = (Style)root.FindResource("Btn"), MinWidth = 170, Padding = new Thickness(12, 6, 12, 6) };
-        b.Click += (s, e) => StartCapture(b, key, val);
-        Grid.SetColumn(b, 1);
-        g.Children.Add(b);
-        Target.Children.Add(g);
-    }
-
-    void StartCapture(Button b, string key, string old)
-    {
-        EndCapture(null);
-        captureBtn = b;
-        b.Content = "Appuie sur une touche…";
-        capturing = name =>
-        {
-            try
-            {
-                // Meme touche qu'avant : rien a ecrire (sinon "F, E" deviendrait "F" et la touche en plus serait perdue).
-                // "none" = aucune touche : il n'y a rien a donner a l'autre action en echange.
-                var oldFirst = (old ?? "").Split(',').Select(x => x.Trim()).FirstOrDefault(x => x != "" && !x.Equals("none", StringComparison.OrdinalIgnoreCase));
-                if (SameKey(oldFirst, name)) return;
-                EnsureControlsFile(KeysFile);
-                // Touche deja prise par une autre action : elles echangent (l'autre recoit l'ancienne touche),
-                // comme dans les menus des jeux. Sans ancienne touche, l'autre action perd seulement celle-ci.
-                foreach (var a in KeyActions.Where(x => x.key != key && Ctx(x.key) == Ctx(key)))
-                {
-                    var v = Ops.ReadFlat(KeysFile, a.key);
-                    if (string.IsNullOrWhiteSpace(v)) continue;
-                    var parts = v.Split(',').Select(x => x.Trim()).Where(x => x != "").ToList();
-                    if (!parts.Any(x => SameKey(x, name))) continue;
-                    parts = parts.Select(x => SameKey(x, name) ? oldFirst : x).Where(x => !string.IsNullOrEmpty(x)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-                    if (parts.Count == 0) continue; // ne jamais laisser une action sans touche : le doublon reste signale
-                    Ops.WriteFlat(KeysFile, a.key, string.Join(", ", parts));
-                }
-                Ops.WriteFlat(KeysFile, key, name);
-                Ops.WriteFlat(KeysFile, "profile", "custom");
-            }
-            catch (Exception ex) { Error(ex.Message); }
-        };
-    }
-
-    // name = null : annule.
-    void EndCapture(string name)
-    {
-        if (capturing == null) return;
-        var act = capturing; capturing = null; captureBtn = null;
-        if (name != null) act(name);
-        RebuildKeys();
-    }
-
-    void OnCaptureKey(object s, KeyEventArgs e)
-    {
-        if (capturing == null) return;
-        e.Handled = true;
-        var k = e.Key == Key.System ? e.SystemKey : e.Key;
-        if (k == Key.Escape) { EndCapture(null); return; }
-        var n = LarpKeyName(k);
-        if (n == null) { if (captureBtn != null) captureBtn.Content = "Touche non prise en charge"; return; }
-        EndCapture(n);
-    }
-
-    void OnCaptureMouse(object s, MouseButtonEventArgs e)
-    {
-        if (capturing == null) return;
-        string n = e.ChangedButton switch
-        {
-            MouseButton.Middle => "MOUSE3", MouseButton.XButton1 => "MOUSE4", MouseButton.XButton2 => "MOUSE5", _ => null,
-        };
-        if (n == null) { EndCapture(null); return; } // un clic ailleurs annule
-        e.Handled = true;
-        EndCapture(n);
-    }
-
-    // Touches WPF -> noms compris par larp (table relevee dans larp.exe). null = pas prise en charge.
-    static string LarpKeyName(Key k)
-    {
-        if (k >= Key.A && k <= Key.Z) return k.ToString();
-        if (k >= Key.D0 && k <= Key.D9) return ((int)(k - Key.D0)).ToString();
-        if (k >= Key.NumPad0 && k <= Key.NumPad9) return "NUM" + (int)(k - Key.NumPad0);
-        if (k >= Key.F1 && k <= Key.F12 && k != Key.F10) return k.ToString(); // F10 ouvre le menu de larp
-        return k switch
-        {
-            Key.LeftShift or Key.RightShift => "SHIFT",
-            Key.LeftCtrl or Key.RightCtrl => "CTRL",
-            Key.LeftAlt or Key.RightAlt => "ALT",
-            Key.Space => "SPACE", Key.Enter => "ENTER", Key.Tab => "TAB", Key.Back => "BACKSPACE",
-            Key.CapsLock => "CAPSLOCK", Key.Up => "UP", Key.Down => "DOWN", Key.Left => "LEFT", Key.Right => "RIGHT",
-            Key.Home => "HOME", Key.PageUp => "PGUP", Key.PageDown => "PGDN",
-            Key.Add => "NUMADD", Key.Subtract => "NUMSUBTRACT",
-            _ => null,
-        };
-    }
-
-    static string KeyText(string v)
-    {
-        if (string.IsNullOrWhiteSpace(v)) return "Aucune";
-        return string.Join(" ou ", v.Split(',').Select(x => x.Trim()).Where(x => x != "").Select(x => x.ToUpperInvariant() switch
-        {
-            "SPACE" or "SPACEBAR" => "Espace", "SHIFT" => "Maj", "CTRL" => "Ctrl", "ALT" => "Alt", "ENTER" => "Entrée",
-            "BACKSPACE" => "Retour arrière", "ESC" => "Échap", "TAB" => "Tab", "CAPSLOCK" => "Verr. Maj",
-            "UP" => "↑", "DOWN" => "↓", "LEFT" => "←", "RIGHT" => "→", "PGUP" => "Page préc.", "PGDN" => "Page suiv.", "HOME" => "Début",
-            "MOUSE1" => "Clic gauche", "MOUSE2" => "Clic droit", "MOUSE3" => "Clic molette", "MOUSE4" => "Souris 4 (arrière)", "MOUSE5" => "Souris 5 (avant)",
-            "NUMADD" => "Pavé +", "NUMSUBTRACT" => "Pavé −",
-            var u when u.StartsWith("NUM") && u.Length == 4 => "Pavé " + u.Substring(3),
-            var u => u,
-        }));
-    }
-
-    void ResetKeys()
-    {
-        if (cur == null || Running) return;
-        var file = KeysFile;
-        var example = Path.Combine(cur.Dir, "controls.example.ini");
-        if (!File.Exists(example)) { Error("controls.example.ini introuvable dans cette version de larp."); return; }
-        if (Ask("Remettre les touches d'origine ?", "Toutes les touches redeviennent celles d'origine. La sensibilité et les réglages de caméra sont gardés.", "Remettre", "Annuler") != 0) return;
-        var keep = new[] { "sensitivity", "invert_y", "wheel_invert", "vehicle_auto_center", "keyboard_driving", "ads_sensitivity", "lmb_melee", "walk_scale" }
-            .Select(k => (k, v: Ops.ReadFlat(file, k))).Where(x => x.v != null).ToList();
-        File.Copy(example, file, true);
-        foreach (var (k, v) in keep) Ops.WriteFlat(file, k, v);
-        RebuildKeys();
-    }
+    static string ShowValue(string key, string v) => key is "fsr_fg_version" or "stream_budget" && v == "default" ? "Par défaut" : v;
 
     // ---------------- Onglet launcher : saves, stockage, outils
     TextBlock savesInfo;
@@ -822,16 +433,6 @@ public partial class MainWin
 
     void BuildExtras()
     {
-        Fr["vehicle_auto_center"] = ("Recentrage de la caméra en véhicule", "Non = la caméra reste où tu l'as laissée. Au prochain démarrage.", "CONTRÔLES");
-        Fr["sensitivity"] = ("Sensibilité de la souris", "Au prochain démarrage.", "CONTRÔLES");
-        Fr["invert_y"] = ("Inverser l'axe vertical de la souris", "Au prochain démarrage.", "CONTRÔLES");
-        Fr["keyboard_driving"] = ("Conduite au clavier", "Les touches de déplacement accélèrent, freinent et dirigent. Au prochain démarrage.", "CONTRÔLES");
-        Fr["wheel_invert"] = ("Inverser la molette", "Au prochain démarrage.", "CONTRÔLES");
-        Fr["ads_sensitivity"] = ("Sensibilité en visée", "Multiplie la sensibilité quand tu vises (1.0 = pareil). Au prochain démarrage.", "CONTRÔLES");
-        Fr["lmb_melee"] = ("Clic gauche = coup de poing", "À mains nues, le clic gauche frappe aussi. Au prochain démarrage.", "CONTRÔLES");
-        PreviewKeyDown += OnCaptureKey;
-        PreviewMouseDown += OnCaptureMouse;
-
         BuildJournalButtons();
         var panel = launcherPanel;
         Target = launcherPanel;
@@ -860,19 +461,15 @@ public partial class MainWin
         var t = new WrapPanel();
         panel.Children.Add(t);
         SmallBtn("Relancer l'assistant de configuration", () => Open(Page.Setup), t);
-        nvBtn = SmallBtn("Corriger les crashs « Device Lost » (NVIDIA)", async () => await SetShaderHeap(ShaderHeapMb), t);
         Row("testver", "Me proposer aussi les versions bêta de larp", "Plus récentes mais parfois des bugs. Sinon seules les versions stables sont proposées. Toutes restent au choix dans la liste des versions", v => { cfg.TestVersions = v; cfg.Save(); _ = CheckUpdates(); });
-        Row("autorepair", "Proposer une solution quand le jeu plante", "Si la cause est connue, le launcher l’explique et propose la solution du guide de larp. Rien ne change sans ton accord", v => { cfg.AutoCrashRepair = v; cfg.Save(); });
 
-        // Onglet Scarlett (les deux moteurs)
+        // Onglet Scarlett (tous les moteurs)
         Target = scarlettPanel;
         Row("autoupd", "Installer tout seul les mises à jour du launcher", "Au démarrage, jamais pendant une partie", v => { cfg.AutoUpdateLauncher = v; cfg.Save(); });
         Row("shortcut", "Raccourci sur le bureau", "Pour ouvrir le launcher sans aller le chercher. Suit le launcher si tu déplaces son dossier", v => { if (!SetShortcut(v)) RefreshExtras(); });
         if (Presence.Available)
-            Row("discord", "Afficher « Joue à Scarlett » sur Discord", "Pendant une partie, avec larp ou VODKA. Laisse Scarlett ouvert. Marche avec l'appli Discord (ou Serein) ouverte sur ce PC", v => { cfg.DiscordStatus = v; cfg.Save(); });
+            Row("discord", "Afficher « Joue à Scarlett » sur Discord", "Pendant une partie, avec larp ou VODKA (WingVIn et Suspect ont le leur). Laisse Scarlett ouvert. Marche avec l'appli Discord (ou Serein) ouverte sur ce PC", v => { cfg.DiscordStatus = v; cfg.Save(); });
     }
-
-    Button nvBtn;
 
     void RefreshExtras()
     {
@@ -880,12 +477,10 @@ public partial class MainWin
         syncing = true;
         switches["autobackup"].IsChecked = cfg.AutoBackup;
         switches["autoupd"].IsChecked = cfg.AutoUpdateLauncher;
-        switches["autorepair"].IsChecked = cfg.AutoCrashRepair;
         switches["shortcut"].IsChecked = HasShortcut;
         switches["testver"].IsChecked = cfg.TestVersions;
         if (switches.ContainsKey("discord")) switches["discord"].IsChecked = cfg.DiscordStatus;
         syncing = false;
-        nvBtn.Visibility = Vendor == "nvidia" ? Visibility.Visible : Visibility.Collapsed;
 
         var n = Directory.Exists(BackupDir) ? Directory.GetFiles(BackupDir, "*.zip") : new string[0];
         var last = n.OrderByDescending(File.GetLastWriteTime).FirstOrDefault();
@@ -1015,7 +610,7 @@ public partial class MainWin
 
     async Task MaybeAutoUpdate()
     {
-        if (!cfg.AutoUpdateLauncher || !SelfUpdate.IsNewer(selfInfo) || Running || busy || vodkaInstalling || Vodka.GameOpen) return;
+        if (!cfg.AutoUpdateLauncher || !SelfUpdate.IsNewer(selfInfo) || Running || busy || guestInstalling || GuestInGame) return;
         try { selfBusy = true; RefreshSelf(); await SelfUpdate.DownloadAndSwap(selfInfo); Application.Current.Shutdown(); }
         catch (Exception ex) { selfBusy = false; selfError = "échec : " + ex.Message; RefreshSelf(); }
     }
@@ -1034,14 +629,6 @@ public partial class MainWin
     // Verification : rend la fenetre de question en PNG sans l'afficher a l'ecran.
     public void CaptureAsk(string png) => CaptureAsk(png, "Nouvelle version de larp", "larp v1.2.1 (version stable) est disponible pour ta carte AMD.\nTu utilises : larp v1.2.0.\n\nElle s'installe à côté : ta version actuelle, tes réglages et tes saves sont gardés, tu peux revenir en arrière.",
         new[] { "Voir la nouvelle version", "Plus tard", "Ignorer cette version" });
-
-    // Verification : fenetre proposee apres un crash simule (carte graphique qui decroche).
-    public void CaptureCrashAsk(string png, string vendor, double vramGb)
-    {
-        var crash = LarpCrash.Diagnose(cur?.Dir ?? "", vendor, unchecked((int)0x887A0005), "", "", "");
-        var (text, apply) = CrashFixPlan(crash, cur, new GpuInfo { Vendor = vendor, VramGb = vramGb }, vendor);
-        CaptureAsk(png, "Le jeu s’est arrêté", text, apply.Count == 0 ? new[] { "Voir le dépannage", "Fermer" } : new[] { "Appliquer la solution", "Voir le détail", "Plus tard" });
-    }
 
     void CaptureAsk(string png, string title, string text, string[] buttons)
     {
@@ -1106,7 +693,7 @@ public partial class MainWin
         return notes.Length > 600 ? notes.Substring(0, 600) + "…" : notes;
     }
 
-    // Une seule fois, au lancement : nouvelle version du launcher, puis de larp. Jamais de recherche en fond.
+    // Une seule fois, au lancement : nouvelle version du launcher (puis de larp, si c'est sa page). Jamais de recherche en fond.
     async Task StartupNotices()
     {
         if (Program.Capturing || Running || busy || MenuLocked || askOpen) return;
@@ -1117,9 +704,18 @@ public partial class MainWin
             if (r == 0) { await OnSelfUpdate(true); return; }
             if (r == 2) { cfg.IgnoredSelf = selfInfo.Tag; cfg.Save(); }
         }
-        // larp : seulement si une version est deja installee (sinon l'assistant s'en occupe).
-        if (latest != null && cur != null && InstalledLatest == null && latest.NewerThan(cur.Tag) && cfg.IgnoredLarp != latest.Tag && nav.Current != Page.Setup)
+        LarpNotice();
+    }
+
+    // Nouvelle version de larp : une fois par ouverture de Scarlett, et seulement sur la page de larp (sa carte l'annonce deja sur l'accueil).
+    // Seulement si une version est deja installee : sinon l'assistant s'en occupe.
+    bool larpNoticeDone;
+    void LarpNotice()
+    {
+        if (larpNoticeDone || nav.Current != Page.Larp || Program.Capturing || Running || busy || MenuLocked || askOpen) return;
+        if (latest != null && cur != null && InstalledLatest == null && latest.NewerThan(cur.Tag) && cfg.IgnoredLarp != latest.Tag)
         {
+            larpNoticeDone = true;
             var r = Ask("Nouvelle version de larp", $"larp {latest.Tag} ({(latest.Stable ? "version stable" : "version bêta")}) est disponible pour ta carte {(Vendor == "amd" ? "AMD" : Vendor == "intel" ? "Intel Arc" : "NVIDIA")}.\nTu utilises : {cur.Label}.\n\nElle s'installe à côté : ta version actuelle, tes réglages et tes saves sont gardés, tu peux revenir en arrière.",
                 "Voir la nouvelle version", "Plus tard", "Ignorer cette version");
             if (r == 0) { shown = latest; Open(Page.Upd); }

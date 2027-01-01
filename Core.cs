@@ -28,7 +28,7 @@ namespace ScarlettLauncher;
 public static class SelfUpdate
 {
     // A changer a chaque release (tag GitHub "v" + cette valeur).
-    public const string VersionText = "1.8.1";
+    public const string VersionText = "1.9.0";
     public const string Repo = "vzeol/scarlett-launcher";
 
     public static Version Current => typeof(SelfUpdate).Assembly.GetName().Version;
@@ -115,26 +115,13 @@ public class Config
     public string VersionsRoot { get; set; } = "";
     public string Current { get; set; } = "";
     public string Gpu { get; set; } = "auto";          // auto | amd | nvidia
-    public string Preset { get; set; } = "";           // bas | moyen | eleve | ultra | perso ("" = lire settings.ini)
+    public string Preset { get; set; } = "";           // depart d'une version de larp sans reglages : bas | moyen | eleve, choisi selon le PC
     public bool SeriesS { get; set; }
-    public bool PresetExtras { get; set; }
-    public string StreamBudgetOurs { get; set; } = "";  // "dossier|valeur" : plafond de streaming pose par le launcher
-    public string StreamBudgetBefore { get; set; } = ""; // valeur d'avant, remise si on quitte Bas / Moyen             // reglages en plus du prereglage encore a ecrire (streaming, generation d'images)
-    public string Upscale { get; set; } = "quality";
-    public string Textures { get; set; } = "full";
-    public bool PadOnly { get; set; }
-    public string Prompts { get; set; } = "auto";      // auto | playstation | xbox
-    public bool TriggerRumble { get; set; }
-    public bool CoresTitle { get; set; } = true;
-    public bool FastCompile { get; set; } = true;
-    public bool PipelineWait { get; set; } = true;
-    public bool Imported { get; set; }
     public double WinW { get; set; }
     public double WinH { get; set; }
     public bool WinMax { get; set; }
     public bool AutoUpdateLauncher { get; set; } = true;
     public bool AutoBackup { get; set; } = true;
-    public bool AutoCrashRepair { get; set; } = true;
     public bool DiscordStatus { get; set; } = true;
     public Dictionary<string, double> Playtime { get; set; } = new();
     public bool TestVersions { get; set; } = true;
@@ -147,11 +134,10 @@ public class Config
     public string IgnoredSelf { get; set; } = "";   // "Ignorer cette version" sur la fenetre de lancement
     public string IgnoredLarp { get; set; } = "";
     public string IgnoredVodka { get; set; } = "";  // version de VODKA que la personne a choisi de garder
-    public string Engine { get; set; } = "ask";       // ask (ecran de choix au demarrage) | larp | vodka (choix retenu)
+    public string Engine { get; set; } = "ask";       // ask (ecran de choix au demarrage) | larp | vodka | wingvin | suspect (choix retenu)
     public bool SaveFollows { get; set; } = true;     // copier la sauvegarde quand on change de moteur
     public string LastEngine { get; set; } = "";      // moteur du dernier lancement
     Dictionary<string, object> others = new(); // reglages d'une version plus recente du launcher : gardes tels quels
-    [ScriptIgnore] public bool IsNew; // aucun launcher.json : premier lancement de cette copie
 
     [ScriptIgnore] public static string Dir => AppDomain.CurrentDomain.BaseDirectory;
     [ScriptIgnore] static string FilePath => Path.Combine(Dir, "launcher.json");
@@ -170,7 +156,7 @@ public class Config
             }
         }
         catch { }
-        if (c == null) { c = new Config(); c.IsNew = true; }
+        if (c == null) c = new Config();
         if (c.DefaultsVersion < 1) { c.AutoUpdateLauncher = true; c.TestVersions = true; c.DefaultsVersion = 1; }
         // Premier lancement : on garde le dossier au-dessus s'il contient deja des versions de larp,
         // sinon un sous-dossier larp\ a cote du launcher (evite de remplir le Bureau ou Telechargements).
@@ -203,12 +189,11 @@ public class CpuInfo
     const int RelationProcessorCore = 0;
 
     public string Name = "Processeur inconnu";
-    public int Cores, Threads;
-    public bool CoresDetected { get; private set; }
+    public int Cores; // 0 = inconnu
 
     public static CpuInfo Detect()
     {
-        var c = new CpuInfo { Threads = Environment.ProcessorCount };
+        var c = new CpuInfo();
         try
         {
             using var k = Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\CentralProcessor\0");
@@ -228,8 +213,6 @@ public class CpuInfo
             }
             catch { }
         }
-        c.CoresDetected = c.Cores > 0;
-        if (c.Cores <= 0) c.Cores = Math.Max(1, c.Threads / 2); // estimation si la requete echoue
         return c;
     }
 
@@ -259,19 +242,6 @@ public class CpuInfo
             return count;
         }
         finally { Marshal.FreeHGlobal(buffer); }
-    }
-
-    public int FastThreads => Math.Max(8, Threads * 3 / 4);
-    // Le jeu tourne sur 8 coeurs console : il en faut au moins autant pour en donner un a chacun.
-    public bool CoresTitleOk => Cores >= 8;
-    // larp plafonne volontairement a 8 threads sur AMD (plantages du compilateur du pilote, larp #208).
-    public static bool FastCompileOk(string vendor, CpuInfo cpu) => vendor != "amd" && cpu.Threads >= 12;
-
-    public void ApplyRecommended(Config cfg, string vendor)
-    {
-        cfg.CoresTitle = CoresTitleOk;
-        cfg.FastCompile = FastCompileOk(vendor, this);
-        cfg.PipelineWait = true;
     }
 }
 
@@ -704,108 +674,36 @@ public class Release
 
 public static class Ops
 {
-    public const string BlockStart = "# >>> Scarlett Launcher (ecrit par le launcher, modifier dans le launcher)";
-    public const string BlockEnd = "# <<< Scarlett Launcher";
-
-    static readonly string[] Managed = { "LARP_PRELOAD_THREADS", "LARP_DS_TRIGGER_RUMBLE", "LARP_PIPELINE_WAIT_MS", "LARP_CONTROLS", "LARP_PROMPTS", "LARP_CORES" };
-
-    public static Dictionary<string, string> EnvFor(Config c)
+    // Jusqu'a la 1.8.1, Scarlett ecrivait des options dans launch.ps1 (manette, icones, processeur, shaders). larp s'en charge maintenant lui-meme :
+    // ce bloc est retire, pour lui rendre la main. Le reste du script n'est pas touche.
+    public static void RemoveOldOptions(Install i)
     {
-        var e = new Dictionary<string, string>();
-        if (c.FastCompile) e["LARP_PRELOAD_THREADS"] = Math.Max(8, Environment.ProcessorCount * 3 / 4).ToString();
-        if (c.TriggerRumble) e["LARP_DS_TRIGGER_RUMBLE"] = "1";
-        if (c.PipelineWait) e["LARP_PIPELINE_WAIT_MS"] = "8";
-        if (c.PadOnly) e["LARP_CONTROLS"] = "pad";
-        if (c.Prompts != "auto") e["LARP_PROMPTS"] = c.Prompts;
-        if (c.CoresTitle) e["LARP_CORES"] = "title";
-        return e;
-    }
-
-    // Reprend les reglages deja mis a la main dans launch.ps1 (premiere ouverture du launcher).
-    public static void ImportFrom(Install i, Config c)
-    {
-        var env = new Dictionary<string, string>();
-        foreach (Match m in Regex.Matches(File.ReadAllText(i.LaunchPs1), @"(?m)^\s*\$env:(LARP_\w+)\s*=\s*'([^']*)'"))
-            env[m.Groups[1].Value] = m.Groups[2].Value;
-        string v;
-        c.FastCompile = env.TryGetValue("LARP_PRELOAD_THREADS", out v) && v != "8";
-        c.TriggerRumble = env.ContainsKey("LARP_DS_TRIGGER_RUMBLE");
-        c.PipelineWait = env.ContainsKey("LARP_PIPELINE_WAIT_MS");
-        c.PadOnly = env.TryGetValue("LARP_CONTROLS", out v) && v == "pad";
-        c.Prompts = env.TryGetValue("LARP_PROMPTS", out v) && (v == "playstation" || v == "xbox" || v == "keys") ? v : "auto";
-        c.CoresTitle = env.TryGetValue("LARP_CORES", out v) && v == "title";
-    }
-
-    public static void WriteEnvBlock(Install i, Config c)
-    {
-        var path = i.LaunchPs1;
-        var bytes = File.ReadAllBytes(path);
+        var bytes = File.ReadAllBytes(i.LaunchPs1);
         bool bom = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF;
         var text = new UTF8Encoding(false).GetString(bytes, bom ? 3 : 0, bytes.Length - (bom ? 3 : 0));
-        var nl = text.Contains("\r\n") ? "\r\n" : "\n";
-        var lines = text.Replace("\r\n", "\n").Split('\n').ToList();
-
-        var backup = path + ".avant-launcher";
-        if (!File.Exists(backup)) File.Copy(path, backup);
-
-        // Retire l'ancien bloc du launcher et les anciennes modifs faites a la main.
-        var outl = new List<string>();
-        bool inBlock = false;
-        for (int n = 0; n < lines.Count; n++)
-        {
-            var l = lines[n];
-            if (l.StartsWith("# >>> ") && l.Contains("Launcher")) { inBlock = true; continue; }
-            if (inBlock) { if (l.StartsWith("# <<< ") && l.Contains("Launcher")) inBlock = false; continue; }
-            if (l.StartsWith("# Modif locale")) { if (n + 1 < lines.Count && lines[n + 1].TrimStart().StartsWith("$env:LARP_")) n++; continue; }
-            outl.Add(l);
-        }
-        int at = outl.FindIndex(l => l.StartsWith("$logs = Join-Path"));
-        if (at < 0) at = outl.FindIndex(l => l.StartsWith("$p = Start-Process"));
-        if (at < 0) throw new Exception("launch.ps1 de cette version a une forme inconnue : reglages non appliques.");
-        var block = new List<string> { BlockStart };
-        var env = EnvFor(c);
-        foreach (var kv in env) block.Add($"$env:{kv.Key} = '{kv.Value}'");
-        // Le launcher a le dernier mot sur ce qu'il gere : une ligne laissee plus haut dans launch.ps1
-        // (par un guide, une ancienne install...) ne doit pas remettre, par exemple, "manette uniquement"
-        // alors que l'interrupteur est coupe. Le bloc est place apres ces lignes, donc il passe devant.
-        foreach (var k in Managed.Where(k => !env.ContainsKey(k)))
-            block.Add(k == "LARP_PROMPTS" ? "$env:LARP_PROMPTS = 'auto'" : $"Remove-Item env:{k} -ErrorAction SilentlyContinue");
-        block.Add(BlockEnd);
-        outl.InsertRange(at, block);
-        var result = string.Join(nl, outl);
-        if (result != text.Replace("\r\n", "\n").Replace("\n", nl))
-            File.WriteAllText(path, result, new UTF8Encoding(bom));
+        // Un bloc sans fin n'est pas le notre, ou il a ete abime : on n'y touche pas.
+        var result = Regex.Replace(text, @"^# >>> [^\r\n]*Launcher[^\r\n]*\r?\n(?:(?!# >>> )[^\r\n]*\r?\n)*?# <<< [^\r\n]*Launcher[^\r\n]*(?:\r?\n|$)", "", RegexOptions.Multiline);
+        if (result != text) File.WriteAllText(i.LaunchPs1, result, new UTF8Encoding(bom));
     }
 
-    // ---- Preregages graphiques : uniquement des reglages testes par larp (section [picture]).
-    public static readonly string[] PresetIds = { "bas", "moyen", "eleve", "ultra" };
-    public static (bool s, string up, string tex) PresetValues(string p) => p switch
+    // ---- Image : elle se regle dans le jeu (F10). Scarlett ecrit seulement le depart d'une version qui n'a pas encore de settings.ini, adapte au
+    // PC, avec des reglages testes par larp (section [picture]). Un fichier qui existe n'est plus jamais touche.
+    public static (bool seriesS, string upscaler, string textures) StartSettings(string profile) => profile switch
     {
         "bas" => (true, "ultra performance", "2 levels down"),   // = le prereglage de performances de larp (F10)
         "moyen" => (true, "performance", "1 level down"),
-        "ultra" => (false, "native", "full"),
-        _ => (false, "quality", "full"),
+        _ => (false, "quality", "default"),
     };
-    public static string MatchPreset(bool s, string up, string tex)
-    {
-        foreach (var p in PresetIds) { var v = PresetValues(p); if (v.s == s && v.up == up && v.tex == tex) return p; }
-        return "perso";
-    }
 
-    public static Dictionary<string, string> ReadPicture(string ini)
+    public static bool HasPicture(Install i) => i != null && File.Exists(i.SettingsIni);
+
+    public static void WriteStartSettings(Install i, string profile, string vendor)
     {
-        var d = new Dictionary<string, string>();
-        if (!File.Exists(ini)) return d;
-        string sec = "";
-        foreach (var raw in File.ReadAllLines(ini))
-        {
-            var l = raw.Trim();
-            if (l.StartsWith("[")) { sec = l.Trim('[', ']'); continue; }
-            if (sec != "picture" || l.StartsWith(";") || !l.Contains("=")) continue;
-            var kv = l.Split(new[] { '=' }, 2);
-            d[kv[0].Trim()] = kv[1].Trim();
-        }
-        return d;
+        if (HasPicture(i)) return;
+        var start = StartSettings(profile);
+        var set = new Dictionary<string, string> { ["upscaler"] = vendor == "nvidia" ? "dlss" : "fsr", ["upscaler_mode"] = start.upscaler, ["texture_detail"] = start.textures };
+        if (start.seriesS) set["frame_generation"] = "off";
+        WritePicture(i.SettingsIni, set);
     }
 
     public static void WritePicture(string ini, Dictionary<string, string> set)
@@ -830,86 +728,14 @@ public static class Ops
         if (!File.Exists(ini) || result != text) File.WriteAllText(ini, result, new UTF8Encoding(false));
     }
 
-    // ---- Reglages du jeu (F10) : lus dans les commentaires que larp ecrit lui-meme dans settings.ini.
+    // Un reglage affiche par Scarlett : fichier, valeur, choix possibles.
     public class GameOption
     {
         public string Key = "", Label = "", Help = "", Value = "default", File = "";
         public List<string> Values = new();
-        public bool NextStart;
     }
 
-    public static List<GameOption> ReadGameOptions(string ini) =>
-        File.Exists(ini) ? ReadGameOptions(File.ReadAllLines(ini), ini) : new List<GameOption>();
-
-    // Modele embarque (larp-options-modele.ini) : la liste des options quand aucune version n'a encore ete lancee.
-    public static List<GameOption> TemplateOptions(string ini)
-    {
-        using var s = typeof(Ops).Assembly.GetManifestResourceStream("larp-options-modele.ini");
-        if (s == null) return new List<GameOption>();
-        using var r = new StreamReader(s, Encoding.UTF8);
-        return ReadGameOptions(r.ReadToEnd().Split(new[] { "\r\n", "\n" }, StringSplitOptions.None), ini);
-    }
-
-    public static List<GameOption> ReadGameOptions(IEnumerable<string> lines, string ini)
-    {
-        var list = new List<GameOption>();
-        string sec = "";
-        var comments = new List<string>();
-        foreach (var raw in lines)
-        {
-            var l = raw.Trim();
-            if (l.StartsWith("[")) { sec = l.Trim('[', ']'); comments.Clear(); continue; }
-            if (l.StartsWith(";")) { comments.Add(l.TrimStart(';').Trim()); continue; }
-            if (l == "") { comments.Clear(); continue; }
-            if (sec != "picture" || !l.Contains("=")) { comments.Clear(); continue; }
-            var kv = l.Split(new[] { '=' }, 2);
-            var o = new GameOption { Key = kv[0].Trim(), Value = kv[1].Trim(), File = ini };
-            var head = comments.FirstOrDefault() ?? o.Key;
-            int dot = head.IndexOf(". ");
-            o.Label = dot > 0 ? head.Substring(0, dot) : head.TrimEnd('.');
-            o.Help = dot > 0 ? head.Substring(dot + 2) : "";
-            var vl = comments.FirstOrDefault(c => c.StartsWith("Values:"));
-            if (vl != null)
-            {
-                o.NextStart = vl.Contains("at the next start");
-                var vals = vl.Substring(7);
-                int end = vals.IndexOf(". Takes effect");
-                if (end >= 0) vals = vals.Substring(0, end);
-                foreach (var v in vals.Split(',').Select(x => x.Trim()).Where(x => x != ""))
-                {
-                    var r = Regex.Match(v, @"^(-?\d+) to (-?\d+)$");
-                    if (r.Success) for (int n = int.Parse(r.Groups[1].Value); n <= int.Parse(r.Groups[2].Value); n++) o.Values.Add(n.ToString());
-                    else o.Values.Add(v.TrimEnd('.'));
-                }
-            }
-            if (!o.Values.Contains(o.Value)) o.Values.Insert(0, o.Value);
-            if (o.Values.Count > 1) list.Add(o);
-            comments.Clear();
-        }
-        return list;
-    }
-
-    // Valeurs brutes de [picture], meme sans les commentaires de larp (fichier ecrit avant le premier lancement).
-    public static Dictionary<string, string> ReadPictureRaw(string ini)
-    {
-        var d = new Dictionary<string, string>();
-        if (!File.Exists(ini)) return d;
-        string sec = "";
-        foreach (var raw in File.ReadAllLines(ini))
-        {
-            var l = raw.Trim();
-            if (l.StartsWith("[")) { sec = l.Trim('[', ']'); continue; }
-            if (sec != "picture" || l.StartsWith(";") || !l.Contains("=")) continue;
-            var kv = l.Split(new[] { '=' }, 2);
-            d[kv[0].Trim()] = kv[1].Trim();
-        }
-        return d;
-    }
-
-    // Vrai tant que larp n'a pas ecrit ses propres reglages (version jamais lancee).
-    public static bool NotLaunched(Install i) => ReadGameOptions(i.SettingsIni).Count == 0;
-
-    // menu_style.ini : options de demarrage du menu F10 (cle = valeur, sans section).
+    // options.ini : « cle = valeur », sans section.
     public static string ReadFlat(string ini, string key)
     {
         if (!File.Exists(ini)) return null;
@@ -929,29 +755,6 @@ public static class Ops
         var line = $"{key} = {value}";
         if (idx >= 0) lines[idx] = line; else lines.Add(line);
         File.WriteAllLines(ini, lines, new UTF8Encoding(false));
-    }
-
-    public static void ApplyGraphics(Install i, Config c, string vendor)
-    {
-        var cur = ReadPicture(i.SettingsIni);
-        var set = new Dictionary<string, string>
-        {
-            ["upscaler_mode"] = c.Upscale,
-            ["texture_detail"] = c.Textures == "full" ? "default" : c.Textures,
-        };
-        cur.TryGetValue("upscaler", out var up);
-        if (string.IsNullOrEmpty(up) || up == "default" || up == "off") set["upscaler"] = vendor == "nvidia" ? "dlss" : "fsr";
-        WritePicture(i.SettingsIni, set);
-    }
-
-    public static void ReadGraphicsInto(Install i, Config c)
-    {
-        // Version jamais lancee : larp n'a pas encore ses reglages, on garde le prereglage choisi.
-        if (!File.Exists(i.SettingsIni)) return;
-        var cur = ReadPicture(i.SettingsIni);
-        if (cur.TryGetValue("upscaler_mode", out var u) && u != "default") c.Upscale = u;
-        if (cur.TryGetValue("texture_detail", out var t)) c.Textures = t == "default" ? "full" : t;
-        c.Preset = MatchPreset(c.SeriesS, c.Upscale, c.Textures);
     }
 
     // ---- Jeu
@@ -1024,7 +827,7 @@ public static class Ops
 
     public static string SetSavesAside(Install i)
     {
-        var dest = Path.Combine(i.Dir, "saves-mises-de-cote-" + DateTime.Now.ToString("yyyy-MM-dd_HH'h'mm"));
+        var dest = Path.Combine(i.Dir, "saves-mises-de-cote-" + DateTime.Now.ToString("yyyy-MM-dd_HH'h'mm'm'ss"));
         int moved = 0;
         foreach (var rel in new[] { "saves", @"storage\cloudcache", @"storage\cloudpers" })
         {
@@ -1036,6 +839,74 @@ public static class Ops
             moved++;
         }
         return moved == 0 ? null : dest;
+    }
+
+    // Remet une sauvegarde gardee en ZIP. Celles en place ne sont mises de cote qu'une fois la sienne entierement extraite, et reviennent si
+    // la suite echoue. beforeSwap : juste avant de toucher a quoi que ce soit.
+    public static void RestoreSaves(Install i, string zip, Action beforeSwap)
+    {
+        var tmp = Path.Combine(i.DataDir, ".scarlett-restauration");
+        if (Directory.Exists(tmp)) DeleteDir(tmp);
+        try
+        {
+            using (var z = ZipFile.OpenRead(zip))
+            {
+                var entries = z.Entries.Where(e => e.Name != "" && (e.FullName.StartsWith("saves/") || e.FullName.StartsWith("storage/"))).ToList();
+                if (!entries.Any(e => e.FullName.StartsWith("saves/"))) throw new InvalidDataException("Ce fichier ne contient pas de sauvegarde du jeu. Rien n'a changé.");
+                foreach (var e in entries)
+                {
+                    var dest = Path.GetFullPath(Path.Combine(tmp, e.FullName.Replace('/', '\\')));
+                    if (!dest.StartsWith(Path.GetFullPath(tmp) + "\\", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Ce fichier n'est pas une sauvegarde de Scarlett. Rien n'a changé.");
+                    Directory.CreateDirectory(Path.GetDirectoryName(dest));
+                    e.ExtractToFile(dest);
+                }
+            }
+            beforeSwap();
+            string saves = Path.Combine(i.DataDir, "saves"), aside = SetSavesAside(i);
+            // Un antivirus peut encore lire les fichiers extraits.
+            try { Download.WhenFree(() => Directory.Move(Path.Combine(tmp, "saves"), saves)); }
+            catch
+            {
+                if (aside != null && !Directory.Exists(saves) && Directory.Exists(Path.Combine(aside, "saves"))) Directory.Move(Path.Combine(aside, "saves"), saves);
+                throw;
+            }
+            if (Directory.Exists(Path.Combine(tmp, "storage"))) CopyDir(Path.Combine(tmp, "storage"), Path.Combine(i.DataDir, "storage"));
+        }
+        finally { TryDeleteDir(tmp); }
+    }
+
+    [StructLayout(LayoutKind.Sequential)] struct ProcessInfo { public IntPtr A, B, C, D, Id, Parent; }
+    [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr process, int what, ref ProcessInfo info, int size, out int read);
+
+    // Programme qui a lance celui-ci, ou "" s'il est ferme ou illisible.
+    public static string ParentProgram(Process p)
+    {
+        var info = new ProcessInfo();
+        if (NtQueryInformationProcess(p.Handle, 0, ref info, Marshal.SizeOf(info), out _) != 0) return "";
+        try
+        {
+            using var parent = Process.GetProcessById(info.Parent.ToInt32());
+            return parent.StartTime <= p.StartTime ? parent.MainModule.FileName : ""; // plus recent que son « enfant » : numero reutilise par Windows
+        }
+        catch (ArgumentException) { return ""; }
+        catch (InvalidOperationException) { return ""; }
+        catch (System.ComponentModel.Win32Exception) { return ""; }
+    }
+
+    // Dossier temporaire a nous : s'il est tenu par un antivirus, la prochaine installation le retirera.
+    public static void TryDeleteDir(string dir)
+    {
+        try { if (Directory.Exists(dir)) DeleteDir(dir); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    // Meme avec des fichiers en lecture seule dedans.
+    public static void DeleteDir(string dir)
+    {
+        foreach (var f in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
+            if ((File.GetAttributes(f) & FileAttributes.ReadOnly) != 0) File.SetAttributes(f, FileAttributes.Normal);
+        Directory.Delete(dir, true);
     }
 
     public static void CopyDir(string src, string dst)
@@ -1086,38 +957,40 @@ public static class Ops
 
         prog.Report((70, "Décompression…"));
         var ex = Path.Combine(work, "extrait-" + r.Tag);
-        if (Directory.Exists(ex)) Directory.Delete(ex, true);
+        if (Directory.Exists(ex)) DeleteDir(ex);
         await Task.Run(() => ZipFile.ExtractToDirectory(zip, ex));
         var larp = Directory.Exists(Path.Combine(ex, "Larp")) ? Path.Combine(ex, "Larp") : ex;
         if (!File.Exists(Path.Combine(larp, "bin", "larp.exe"))) throw new Exception("Archive inattendue : bin\\larp.exe absent.");
 
-        var target = Path.Combine(root, "larp " + r.Tag);
-        for (int n = 2; Directory.Exists(target); n++) target = Path.Combine(root, $"larp {r.Tag} ({n})");
-        Directory.Move(larp, target);
-        try { Directory.Delete(ex, true); File.Delete(zip); if (!Directory.EnumerateFileSystemEntries(work).Any()) Directory.Delete(work); } catch { }
-
-        var ni = Install.Scan(root).First(x => x.Dir == target);
+        // Les saves et les reglages rejoignent la nouvelle version avant sa mise en place : une copie coupee ne laisse jamais une version sans eux.
         if (from != null)
         {
             prog.Report((80, "Copie de tes saves et réglages…"));
             await Task.Run(() =>
             {
                 var oldData = Path.Combine(from.Dir, "data");
-                if (Directory.Exists(oldData)) CopyDir(oldData, Path.Combine(target, "data"));
+                Saves.Note(from.DataDir);
+                if (Directory.Exists(oldData)) CopyDir(oldData, Path.Combine(larp, "data"));
                 foreach (var name in new[] { "controls.ini" })
-                    if (File.Exists(Path.Combine(from.Dir, name))) File.Copy(Path.Combine(from.Dir, name), Path.Combine(target, name), true);
+                    if (File.Exists(Path.Combine(from.Dir, name))) File.Copy(Path.Combine(from.Dir, name), Path.Combine(larp, name), true);
                 var sdl = Path.Combine(from.Dir, "bin", "SDL3.dll");
-                if (File.Exists(sdl) && !File.Exists(Path.Combine(target, "bin", "SDL3.dll"))) File.Copy(sdl, Path.Combine(target, "bin", "SDL3.dll"));
-                MergeOptions(Path.Combine(from.Dir, "options.ini"), Path.Combine(target, "options.ini"));
+                if (File.Exists(sdl) && !File.Exists(Path.Combine(larp, "bin", "SDL3.dll"))) File.Copy(sdl, Path.Combine(larp, "bin", "SDL3.dll"));
+                MergeOptions(Path.Combine(from.Dir, "options.ini"), Path.Combine(larp, "options.ini"));
                 if (!r.FullShaderRebuild && Directory.Exists(Path.Combine(from.Dir, "cache")))
                 {
                     prog.Report((88, "Copie du cache de shaders…"));
-                    CopyDir(Path.Combine(from.Dir, "cache"), Path.Combine(target, "cache"));
+                    CopyDir(Path.Combine(from.Dir, "cache"), Path.Combine(larp, "cache"));
                 }
             });
         }
+
+        var target = Path.Combine(root, "larp " + r.Tag);
+        for (int n = 2; Directory.Exists(target); n++) target = Path.Combine(root, $"larp {r.Tag} ({n})");
+        Directory.Move(larp, target);
+        try { if (Directory.Exists(ex)) Directory.Delete(ex, true); File.Delete(zip); if (!Directory.EnumerateFileSystemEntries(work).Any()) Directory.Delete(work); } catch { }
+
+        var ni = Install.Scan(root).First(x => x.Dir == target);
         if (!string.IsNullOrEmpty(gameExe)) WriteGameDir(ni, gameExe);
-        WriteEnvBlock(ni, c);
         prog.Report((100, "Installée."));
         return ni;
     }
@@ -1142,110 +1015,27 @@ public static class Ops
     }
 
     // ---- Lancement et etat du jeu
-    internal static Process Launch(Install i, bool seriesS, LarpRun run, (string key, string value) test)
-    {
-        var psi = new ProcessStartInfo("powershell.exe",
-            $"-NoProfile -ExecutionPolicy Bypass -File \"{i.LaunchPs1}\"" + (seriesS ? " -SeriesS" : ""))
+    // Sa sortie d'erreur dit pourquoi larp refuse de demarrer (un reglage d'options.ini, par exemple) : a lire par l'appelant.
+    public static Process Launch(Install i, bool seriesS) =>
+        Process.Start(new ProcessStartInfo("powershell.exe", $"-NoProfile -ExecutionPolicy Bypass -File \"{i.LaunchPs1}\"" + (seriesS ? " -SeriesS" : ""))
         {
-            WorkingDirectory = i.Dir,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        };
-        if (test.key != null) psi.EnvironmentVariables[test.key] = test.value;
-        var process = new Process { StartInfo = psi };
-        process.OutputDataReceived += (sender, e) => run.AddOutput(e.Data);
-        process.ErrorDataReceived += (sender, e) => run.AddOutput(e.Data);
-        try
-        {
-            process.Start();
-            process.BeginOutputReadLine();
-            process.BeginErrorReadLine();
-            return process;
-        }
-        catch
-        {
-            process.Dispose();
-            throw;
-        }
-    }
+            WorkingDirectory = i.Dir, UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true,
+        });
 
-    // VODKA n'est pas compte : il vit avec son propre launcher, Scarlett ne doit ni le suivre ni le fermer.
+    // Les autres moteurs ne sont pas comptes : ils vivent avec leur propre launcher, Scarlett ne doit ni les suivre ni les fermer.
     public static Process[] Larps() => Named("larp");
 #if TEST
     // Bancs d'essai : seulement les faux programmes du dossier de test, jamais ceux de la vraie installation.
     public static string TestHome => Environment.GetEnvironmentVariable("SCARLETT_TEST_HOME") ?? Path.Combine(Config.Dir, "test-home");
+    public static string LocalAppData => Path.Combine(TestHome, "Local");
     public static Process[] Named(string name) => Process.GetProcessesByName(name).Where(p =>
     {
         try { return p.MainModule.FileName.StartsWith(TestHome, StringComparison.OrdinalIgnoreCase); } catch { return false; }
     }).ToArray();
 #else
+    public static string LocalAppData => Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
     public static Process[] Named(string name) => Process.GetProcessesByName(name);
 #endif
-
-    // ---- Preparation des reglages d'une version jamais lancee.
-    // larp n'ecrit la liste de ses reglages (settings.ini, avec noms et valeurs possibles) qu'en demarrant le jeu.
-    // On le demarre donc dans un dossier temporaire, on le coupe des que le fichier est complet (~2 s, avant
-    // toute compilation de shaders), on garde seulement settings.ini et on efface le reste. Les saves de la
-    // version ne sont jamais touchees : larp ne voit que le dossier temporaire.
-    public static bool Preparing;
-
-    public static async Task<bool> PrepareSettings(Install i, Config c, string vendor)
-    {
-        if (!NotLaunched(i) || Larps().Length > 0) return false;
-        var game = GameDirOf(i);
-        if (game == null || CheckGame(game) != null) return false;
-        var tmp = Path.Combine(Path.GetTempPath(), "scarlett-preparation-" + Guid.NewGuid().ToString("N").Substring(0, 8));
-        var data = Path.Combine(tmp, "data");
-        Directory.CreateDirectory(data); Directory.CreateDirectory(Path.Combine(tmp, "cache"));
-        Preparing = true;
-        Process p = null;
-        try
-        {
-            var psi = new ProcessStartInfo(Path.Combine(i.Dir, "bin", "larp.exe"), $"run \"{game}\" --execute")
-            {
-                WorkingDirectory = i.Dir, UseShellExecute = false, CreateNoWindow = true,
-                RedirectStandardOutput = true, RedirectStandardError = true,
-            };
-            psi.EnvironmentVariables["LARP_DATA_DIR"] = data;
-            psi.EnvironmentVariables["LARP_CACHE_DIR"] = Path.Combine(tmp, "cache");
-            p = Process.Start(psi);
-            p.OutputDataReceived += (s, e) => { }; p.ErrorDataReceived += (s, e) => { };
-            p.BeginOutputReadLine(); p.BeginErrorReadLine();
-
-            string found = null; long last = -1; int stable = 0;
-            var sw = Stopwatch.StartNew();
-            while (sw.Elapsed.TotalSeconds < 30 && !p.HasExited)
-            {
-                await Task.Delay(250);
-                var f = Directory.GetFiles(data, "settings.ini", SearchOption.AllDirectories).FirstOrDefault();
-                if (f == null) continue;
-                string text; try { text = File.ReadAllText(f); } catch { continue; }
-                if (!text.Contains("; Values:")) continue;
-                var len = new FileInfo(f).Length;
-                if (len == last) stable++; else { stable = 0; last = len; }
-                if (stable >= 4) { found = f; break; }
-            }
-            try { if (!p.HasExited) { p.Kill(); await Task.Run(() => p.WaitForExit(5000)); } } catch { }
-            if (found == null) return false;
-
-            // Meme sous-dossier que dans le temporaire (data\<id du jeu>\settings.ini).
-            var dest = Path.Combine(i.Dir, "data", found.Substring(data.Length).TrimStart('\\'));
-            var before = ReadPictureRaw(dest); // choix faits avant (prereglage ou a la main)
-            Directory.CreateDirectory(Path.GetDirectoryName(dest));
-            File.Copy(found, dest, true);
-            if (PresetIds.Contains(c.Preset)) ApplyGraphics(i, c, vendor);
-            if (before.Count > 0) WritePicture(dest, before);
-            return true;
-        }
-        catch { try { if (p != null && !p.HasExited) p.Kill(); } catch { } return false; }
-        finally
-        {
-            Preparing = false;
-            for (int n = 0; n < 10; n++) { try { if (Directory.Exists(tmp)) Directory.Delete(tmp, true); break; } catch { await Task.Delay(300); } }
-        }
-    }
 
     // Lit la fin du log en cours pour dire ou en est le jeu.
     // Lecture incrementale : seuls les octets ajoutes depuis la derniere fois sont lus.

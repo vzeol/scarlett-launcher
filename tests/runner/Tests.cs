@@ -76,10 +76,22 @@ class Bench : IDisposable
     // Windows ramene une fenetre agrandie sur un ecran : autorise seulement dans les scenarios M.
     public volatile string Answer; public volatile int Asked; // bouton a choisir dans la prochaine fenetre de question, et questions vues
     public string ZipPlan; // « adresse|empreinte|taille » du ZIP de VODKA servi par le banc
+    public string WingPlan; // pareil, pour la liste du paquet WingVIn
+    public string SuspectPlan; // pareil, pour le programme de Suspect
+    public string Guest = "vodka"; // le moteur invite du moment (Fake, ExpectEmbedded, QuitFake) : vodka, wingvin ou suspect
+    public string Gpu = "amd";
     volatile bool stopWatch; public volatile bool MayBeOnScreen; Thread watch; volatile string abort;
 
     public string VodkaDir => Path.Combine(TestHome, "Local", "VODKA");
     public string VodkaSaves => Path.Combine(TestHome, "Roaming", "app.skuza.vodka", "data", "7952987A", "saves");
+    public string WingDir => Path.Combine(Dir, "larp", "WingVIn");
+    public string WingSaves => Path.Combine(WingDir, "saves", "7952987A", "saves");
+    public string SuspectDir => Path.Combine(Dir, "larp", "Suspect");
+    public string SuspectHome => Path.Combine(TestHome, "Local", "Suspect");
+    public string ClassicSaves => Path.Combine(SuspectHome, "data", "7952987A", "saves");
+    public string NativeSaves => Path.Combine(SuspectHome, "native", "home", "data", "7952987A", "saves");
+    string GuestDir => Guest == "suspect" ? SuspectDir : Guest == "wingvin" ? WingDir : VodkaDir;
+    string GuestExe => Guest == "suspect" ? "Suspect-Launcher" : Guest == "wingvin" ? "WingVIn" : "vodka-launcher";
     public string LarpDir => Path.Combine(Dir, "larp", "larp-test-v9.9.0");
     public string LarpSaves => Path.Combine(LarpDir, "data", "7952987A", "saves");
     public string Backups => Path.Combine(Dir, "sauvegardes-avant-copie");
@@ -93,7 +105,7 @@ class Bench : IDisposable
         File.Copy(LauncherSource, Path.Combine(Dir, "Scarlett Launcher.exe"));
         // launcher.json de la 1.7.0, avec les reglages du banc par-dessus.
         var c = (Dictionary<string, object>)new JavaScriptSerializer().DeserializeObject(File.ReadAllText(Path.Combine(Root, "runner", "launcher-1.7.0.json")));
-        c["DiscordStatus"] = false; c["AutoUpdateLauncher"] = false; c["AutoCrashRepair"] = false; c["VersionsRoot"] = "larp"; c["GameExe"] = ""; c["Engine"] = "ask"; c["LastEngine"] = "";
+        c["DiscordStatus"] = false; c["AutoUpdateLauncher"] = false; c["VersionsRoot"] = "larp"; c["GameExe"] = ""; c["Engine"] = "ask"; c["LastEngine"] = "";
         if (larp)
         {
             var bin = Path.Combine(LarpDir, "bin"); Directory.CreateDirectory(bin);
@@ -147,8 +159,11 @@ class Bench : IDisposable
     {
         var psi = new ProcessStartInfo(Path.Combine(Dir, "Scarlett Launcher.exe")) { UseShellExecute = false, WorkingDirectory = Dir };
         psi.EnvironmentVariables["SCARLETT_TEST_HOME"] = TestHome;
-        psi.EnvironmentVariables["SCARLETT_TEST_GPU"] = "amd";
-        psi.EnvironmentVariables.Remove("SCARLETT_TEST_SHIFT"); psi.EnvironmentVariables.Remove("SCARLETT_TEST_ZIP");
+        psi.EnvironmentVariables["SCARLETT_TEST_GPU"] = Gpu;
+        psi.EnvironmentVariables.Remove("SCARLETT_TEST_SHIFT"); psi.EnvironmentVariables.Remove("SCARLETT_TEST_ZIP"); psi.EnvironmentVariables.Remove("SCARLETT_TEST_WINGVIN");
+        psi.EnvironmentVariables.Remove("SCARLETT_TEST_SUSPECT"); psi.EnvironmentVariables.Remove("SUSPECT_HOME");
+        if (SuspectPlan != null) psi.EnvironmentVariables["SCARLETT_TEST_SUSPECT"] = SuspectPlan;
+        if (WingPlan != null) psi.EnvironmentVariables["SCARLETT_TEST_WINGVIN"] = WingPlan;
         if (ZipPlan != null) psi.EnvironmentVariables["SCARLETT_TEST_ZIP"] = ZipPlan;
         if (shift) psi.EnvironmentVariables["SCARLETT_TEST_SHIFT"] = "1";
         App = Process.Start(psi); Main = IntPtr.Zero;
@@ -213,6 +228,20 @@ class Bench : IDisposable
         if (!ok) try { App.Kill(); App.WaitForExit(3000); } catch { }
     }
 
+    // Scarlett ferme : le moteur ouvert dedans se ferme aussi, sans que sa fenetre n'apparaisse a part.
+    public void CloseBoth(string what, (int pid, IntPtr hwnd) f)
+    {
+        bool alone = false;
+        using (var stop = new ManualResetEvent(false))
+        {
+            var look = new Thread(() => { while (!stop.WaitOne(20)) alone |= Free(f.hwnd); });
+            look.Start(); CloseApp();
+            Check(what + " : fermé avec Scarlett", Until(() => !Alive(f.pid), 3000));
+            stop.Set(); look.Join();
+        }
+        Check(what + " : pas de fenêtre à part au passage", !alone);
+    }
+
     // ---- UI Automation
     AutomationElement Tree => AutomationElement.FromHandle(Main);
     static Condition ById(string i) => new PropertyCondition(AutomationElement.AutomationIdProperty, i);
@@ -245,10 +274,12 @@ class Bench : IDisposable
     }
     public void Click(string i)
     {
+        if (i.EndsWith("Card") && !Has(i) && Has("OthersBtn")) ShowOthers(); // moteur d'une autre marque de carte graphique
         if (Act(() => El(i), Invoke, e => false)) return;
         var last = El(i);
         Need("cliquer " + i, false, (last == null ? "absent" : "désactivé") + ", page : " + Page());
     }
+    public void ShowOthers() { Click("OthersBtn"); Need("les autres moteurs s'affichent", Until(() => Has("SuspectCard") || Has("VodkaCard"), 3000)); }
     public void ClickNamed(string name)
     {
         var c = new AndCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button), new PropertyCondition(AutomationElement.NameProperty, name));
@@ -273,7 +304,7 @@ class Bench : IDisposable
             && Until(() => ((SelectionItemPattern)find().GetCurrentPattern(SelectionItemPattern.Pattern)).Current.IsSelected, 3000);
     }
 
-    static readonly Dictionary<string, string> Marks = new() { ["accueil"] = "VodkaCard", ["larp"] = "PlayBtn", ["réglages"] = "SetBack", ["journal"] = "JrnBack", ["mises à jour"] = "UpdBack", ["assistant"] = "SetupBack", ["vodka"] = "VodkaBack" };
+    static readonly Dictionary<string, string> Marks = new() { ["accueil"] = "RememberChk", ["larp"] = "PlayBtn", ["réglages"] = "SetBack", ["journal"] = "JrnBack", ["mises à jour"] = "UpdBack", ["assistant"] = "SetupBack", ["vodka"] = "EngineBack" };
     public string Page() { try { var l = Marks.Where(m => Has(m.Value)).Select(m => m.Key).ToList(); return l.Count == 0 ? "aucune" : string.Join("+", l); } catch (Exception e) { return "?" + e.GetType().Name; } }
     // La page demandee, et elle seule, est affichee.
     public void Expect(string page, string how, int ms = 8000) => Need(how + " -> " + page, Until(() => Page() == page, ms), "page : " + Page() + (Has("MenuNote") ? ", note : " + TextOf("MenuNote") : ""));
@@ -286,14 +317,15 @@ class Bench : IDisposable
     List<Process> Mine(string name) => Process.GetProcessesByName(name).Where(p => Native.PathOf(p.Id).StartsWith(Dir + "\\", StringComparison.OrdinalIgnoreCase)).ToList();
     public (int pid, IntPtr hwnd) Fake()
     {
-        foreach (var p in Mine("vodka-launcher"))
+        foreach (var p in Mine(GuestExe))
         {
-            var f = Path.Combine(VodkaDir, "fake-" + p.Id + ".hwnd");
+            var f = Path.Combine(GuestDir, "fake-" + p.Id + ".hwnd");
             if (File.Exists(f) && long.TryParse(File.ReadAllText(f), out var h)) return (p.Id, new IntPtr(h));
         }
         return (0, IntPtr.Zero);
     }
-    public int FakeCount => Mine("vodka-launcher").Count;
+    public int FakeCount => Mine(GuestExe).Count;
+    public int NativeCount => Mine("suspect-native").Count;
     public static bool Alive(int pid) { try { using var p = Process.GetProcessById(pid); return !p.HasExited; } catch { return false; } }
     static bool Child(IntPtr h) => (Native.GetWindowLong(h, -16) & 0x40000000) != 0;
     public bool Embedded(IntPtr h) => Native.IsWindow(h) && Child(h) && Native.GetParent(h) != IntPtr.Zero && Native.GetAncestor(h, 2) == Main;
@@ -302,26 +334,42 @@ class Bench : IDisposable
     {
         Expect("vodka", how, ms);
         var f = (pid: 0, hwnd: IntPtr.Zero);
-        Need("fenêtre VODKA intégrée dans Scarlett", Until(() => { f = Fake(); return f.pid != 0 && Embedded(f.hwnd); }), "pid " + f.pid);
-        Check("un seul launcher VODKA ouvert", FakeCount == 1, FakeCount + " processus");
+        Need($"fenêtre {GuestExe} intégrée dans Scarlett", Until(() => { f = Fake(); return f.pid != 0 && Embedded(f.hwnd); }), "pid " + f.pid);
+        Check($"un seul {GuestExe} ouvert", FakeCount == 1, FakeCount + " processus");
         Check("la fenêtre intégrée remplit la page", Until(() => { Native.GetClientRect(Native.GetParent(f.hwnd), out var a); Native.GetWindowRect(f.hwnd, out var b); return a.R > 300 && b.R - b.L == a.R && b.B - b.T == a.B; }, 3000));
         return f;
     }
     public void QuitFake((int pid, IntPtr hwnd) f)
     {
         Native.PostMessage(f.hwnd, 0x8002, IntPtr.Zero, IntPtr.Zero);
-        Need("le faux VODKA s'est fermé", Until(() => !Alive(f.pid)));
+        Need($"le faux {GuestExe} s'est fermé", Until(() => !Alive(f.pid)));
     }
 
     public Process StartLarp() => Process.Start(new ProcessStartInfo(Path.Combine(LarpDir, "bin", "larp.exe")) { UseShellExecute = false });
+    // Suspect Native : le jeu, ou l'assistant qui prepare les shaders en lancant lui aussi le programme du jeu.
+    public Process StartNative(bool game)
+    {
+        string helper = Path.Combine(SuspectHome, "native", "suspect-native.exe"), program = Path.Combine(SuspectHome, "native", "native", "suspect-native.exe");
+        Directory.CreateDirectory(Path.GetDirectoryName(program));
+        foreach (var exe in new[] { helper, program }) if (!File.Exists(exe)) File.Copy(Path.Combine(Bin, "idle.exe"), exe);
+        return Process.Start(new ProcessStartInfo(game ? program : helper, game ? "" : "enfant \"" + program + "\"") { UseShellExecute = false });
+    }
     public Process StartVodkaGame() => Process.Start(new ProcessStartInfo(Path.Combine(VodkaDir, "vodka.exe")) { UseShellExecute = false });
 
     // ---- Sauvegardes
-    public static void WriteSaves(string dir, string content, DateTime when)
+    // Rangees comme les vraies. Le compteur suit l'heure : la plus recente est la suite de l'autre, sauf si « counter » dit autre chose.
+    public static void WriteSaves(string dir, string content, DateTime when, int counter = 0)
     {
-        Directory.CreateDirectory(Path.Combine(dir, "sous"));
-        foreach (var n in new[] { "partie0001", "sous\\profil.bin" }) { var f = Path.Combine(dir, n); File.WriteAllText(f, content + "/" + n); File.SetLastWriteTime(f, when); }
+        if (counter == 0) counter = 1000000 + (int)(when - DateTime.Today).TotalMinutes;
+        foreach (var n in new[] { "SARC0015~f3ad35e1a05a7da0", "Player~333dc56ddffd8ea0" })
+        {
+            var save = Path.Combine(dir, "0009000000000001", "00000000-0000-0000-0000-00007952987a", n);
+            if (Directory.Exists(save)) Directory.Delete(save, true);
+            var f = Path.Combine(save, "v" + counter, "0"); Directory.CreateDirectory(Path.GetDirectoryName(f));
+            File.WriteAllText(f, content + "/" + n); File.SetLastWriteTime(f, when);
+        }
     }
+    public static string Story(string dir) => Directory.GetFiles(dir, "0", SearchOption.AllDirectories).First(f => f.Contains("SARC0015"));
     public static string Read(string dir) => !Directory.Exists(dir) ? "<aucune>" : string.Join(";", Directory.GetFiles(dir, "*", SearchOption.AllDirectories).OrderBy(f => f, StringComparer.Ordinal).Select(f => f.Substring(dir.Length + 1) + "=" + File.ReadAllText(f)));
     public bool HasBackup(string expected) => Directory.Exists(Backups) && Directory.GetDirectories(Backups).Any(d => Read(d) == expected);
 
@@ -329,7 +377,7 @@ class Bench : IDisposable
     {
         stopWatch = true;
         // Uniquement les processus de ce scenario : leur exe est dans son dossier.
-        foreach (var name in new[] { "Scarlett Launcher", "vodka-launcher", "vodka", "larp" })
+        foreach (var name in new[] { "Scarlett Launcher", "vodka-launcher", "vodka", "larp", "WingVIn", "Suspect-Launcher", "suspect-native" })
             foreach (var p in Mine(name))
                 try { p.Kill(); p.WaitForExit(3000); } catch { }
     }
@@ -341,7 +389,7 @@ static class Tests
 
     static void Home(Bench b)
     {
-        foreach (var i in new[] { "LarpCard", "VodkaCard", "RememberChk", "FollowChk", "LogsBtn", "SelfBtn", "SetBtn" }) b.Check("accueil : " + i + " présent", b.Until(() => b.Has(i), 2000));
+        foreach (var i in new[] { "LarpCard", "WingVinCard", "OthersBtn", "RememberChk", "FollowChk", "LogsBtn", "SelfBtn", "SetBtn" }) b.Check("accueil : " + i + " présent", b.Until(() => b.Has(i), 2000));
     }
     static void SettingsAndJournal(Bench b, string origin)
     {
@@ -350,22 +398,57 @@ static class Tests
         b.Click("LogsBtn"); b.Expect("journal", origin + " > journal");
         b.Click("JrnBack"); b.Expect(origin, "journal > retour");
     }
-    static void JournalFromSettings(Bench b, string origin)
-    {
-        b.Click("SetBtn"); b.Expect("réglages", origin + " > réglages");
-        b.Need("onglet Dépannage", b.Tab("Dépannage"));
-        b.ClickNamed("Ouvrir le journal"); b.Expect("journal", "dépannage > ouvrir le journal");
-        b.Click("JrnBack"); b.Expect("réglages", "journal > retour");
-        b.Click("SetBack"); b.Expect(origin, "réglages > retour");
-    }
 
     static void A(Bench b)
     {
         Launched(b, "accueil"); Home(b);
         b.Check("Retenir mon choix est décoché", b.Ticked("RememberChk") == false);
+        b.Check("moteur NVIDIA replié sur une carte AMD", !b.Has("SuspectCard"));
+        b.ShowOthers(); b.Check("Suspect sous le lien, VODKA pas proposé à qui ne l'a pas", b.Has("SuspectCard") && !b.Has("VodkaCard"));
+        b.Click("OthersBtn"); b.Check("et se replie", b.Until(() => !b.Has("SuspectCard"), 3000));
         b.Click("LarpCard"); b.Expect("assistant", "carte larp sans larp");
         b.Click("SetupBack"); b.Expect("accueil", "assistant > retour");
         SettingsAndJournal(b, "accueil");
+        b.CloseApp();
+    }
+    // Nouvelle version de larp : annoncee sur sa carte, proposee seulement en ouvrant sa page, une seule fois. (Demande la liste des versions, en ligne.)
+    static void A2(Bench b)
+    {
+        if (Bench.Mock) { b.SkipIt("non imité par -Mock"); return; }
+        File.WriteAllText(Path.Combine(b.LarpDir, "BUILD.txt"), "larp v1.0.0 Windows AMD\r\n");
+        b.Answer = "Plus tard";
+        Launched(b, "accueil");
+        if (!b.Until(() => b.El("LarpCard").Current.HelpText.Contains("disponible"), 20000)) { b.SkipIt("liste des versions indisponible : " + b.El("LarpCard").Current.HelpText); b.CloseApp(); return; }
+        Thread.Sleep(2500);
+        b.Check("rien n'est demandé sur l'accueil", b.Asked == 0, b.Asked + "");
+        b.Click("LarpCard"); b.Check("mise à jour proposée sur la page de larp", b.Until(() => b.Asked == 1, 6000), b.Asked + "");
+        b.Expect("larp", "« Plus tard »");
+        b.Click("LarpBack"); b.Expect("accueil", "larp > retour");
+        b.Click("LarpCard"); b.Expect("larp", "carte larp, deuxième fois"); Thread.Sleep(1500);
+        b.Check("pas redemandé ensuite", b.Asked == 1, b.Asked + "");
+        b.CloseApp();
+    }
+    // larp s'arrete sur une erreur : on le dit, et le journal est a un clic. Ferme normalement, ou relance : plus de message.
+    static void A3(Bench b)
+    {
+        if (Bench.Mock) { b.SkipIt("non imité par -Mock"); return; }
+        var script = Path.Combine(b.LarpDir, "bin", "launch.ps1");
+        void Play(int code) { File.WriteAllText(script, "$logs = Join-Path $PSScriptRoot '..\\logs'\r\nStart-Sleep 2\r\nexit " + code + "\r\n"); b.Click("PlayBtn"); b.Need("jeu lancé (code " + code + ")", b.Until(() => b.TextOf("PlayBtn").Contains("Fermer"), 6000), b.TextOf("PlayBtn")); b.Need("jeu arrêté", b.Until(() => b.TextOf("PlayBtn").Contains("Jouer"), 15000), b.TextOf("PlayBtn")); }
+        Directory.CreateDirectory(Path.Combine(b.LarpDir, "logs")); File.WriteAllText(Path.Combine(b.LarpDir, "logs", "play.log"), "debut\n\u001b[2m2026-12-31T05:55:48.186350Z\u001b[0m \u001b[32m INFO\u001b[0m tout va bien\n");
+        Launched(b, "accueil");
+        b.Click("LarpCard"); b.Expect("larp", "carte larp");
+        Play(0); b.Check("fermeture normale : rien à signaler", b.TextOf("Status").StartsWith("Prêt") && !b.Has("CrashBtn"), b.TextOf("Status"));
+        Play(-2005270523); b.Check("carte graphique qui décroche : dit clairement", b.Until(() => b.TextOf("Status").StartsWith("La carte graphique a décroché (code 0x887A0005)"), 3000), b.TextOf("Status"));
+        b.Click("CrashBtn"); b.Expect("journal", "voir le journal"); b.Check("journal lisible, sans codes de couleur", b.Until(() => b.TextOf("JrnText").Contains("05:55:48  INFO tout va bien"), 3000), b.TextOf("JrnText")); b.Click("JrnBack"); b.Expect("larp", "journal > retour");
+        Play(5); b.Check("autre erreur", b.Until(() => b.TextOf("Status") == "Le jeu s'est arrêté sur une erreur (code 5)", 3000), b.TextOf("Status"));
+        Play(0); b.Check("partie suivante normale : message effacé", b.Until(() => b.TextOf("Status").StartsWith("Prêt"), 3000) && !b.Has("CrashBtn"), b.TextOf("Status"));
+        File.WriteAllText(script, "$logs = Join-Path $PSScriptRoot '..\\logs'\r\n[Console]::Error.WriteLine('frame_rate is 30, 40 or 60, not 120')\r\nexit 1\r\n");
+        for (int n = 1; n <= 3; n++) // il s'arrete en moins d'une seconde
+        {
+            b.Click("PlayBtn");
+            b.Check("larp refuse de démarrer : la raison est affichée (" + n + ")", b.Until(() => b.TextOf("Status") == "larp n'a pas démarré : frame_rate is 30, 40 or 60, not 120" && b.TextOf("PlayBtn").Contains("Jouer"), 8000), b.TextOf("PlayBtn") + " / " + b.TextOf("Status"));
+        }
+        b.Check("aucune fenêtre de question", b.Asked == 0, b.Asked + "");
         b.CloseApp();
     }
     static void B(Bench b)
@@ -374,11 +457,11 @@ static class Tests
         b.Click("LarpCard"); b.Expect("larp", "carte larp");
         foreach (var i in new[] { "LarpBack", "VerBtn", "UpdPill", "LogsBtn", "SelfBtn", "SetBtn" }) b.Check("page larp : " + i + " présent", b.Until(() => b.Has(i), 2000));
         b.Click("LarpBack"); b.Expect("accueil", "larp > retour");
-        SettingsAndJournal(b, "accueil"); JournalFromSettings(b, "accueil");
+        SettingsAndJournal(b, "accueil");
         b.Click("LarpCard"); b.Expect("larp", "carte larp");
-        SettingsAndJournal(b, "larp"); JournalFromSettings(b, "larp");
+        SettingsAndJournal(b, "larp");
         b.Click("SetBtn"); b.Expect("réglages", "larp > réglages");
-        foreach (var t in new[] { "Scarlett", "Graphismes", "Touches", "Installation", "Dépannage" }) b.Check("onglet " + t, b.Tab(t));
+        foreach (var t in new[] { "Scarlett", "Installation" }) b.Check("onglet " + t, b.Tab(t));
         b.Click("SetBack"); b.Expect("larp", "réglages > retour");
         b.Click("UpdPill");
         if (b.Until(() => b.Has("UpdBack"), 15000)) { b.Expect("mises à jour", "pastille de mise à jour"); b.Click("UpdBack"); b.Expect("larp", "mises à jour > retour"); }
@@ -390,16 +473,16 @@ static class Tests
         Launched(b, "accueil");
         b.Click("VodkaCard"); var f = b.ExpectEmbedded("carte VODKA");
         Native.Ask(f.hwnd, 0x8001); Native.Ask(f.hwnd, 0x8001);
-        b.Click("VodkaBack"); b.Expect("accueil", "VODKA > retour");
+        b.Click("EngineBack"); b.Expect("accueil", "VODKA > retour");
         b.Check("VODKA toujours ouvert après le retour", Bench.Alive(f.pid));
         b.Click("VodkaCard"); var g = b.ExpectEmbedded("carte VODKA, 2e fois");
         b.Check("même processus VODKA", g.pid == f.pid, f.pid + " puis " + g.pid);
         b.Check("session conservée (compteur = 2)", Native.Ask(g.hwnd, 0x8003) == 2);
-        b.Click("VodkaSeparate");
+        b.Click("EngineSeparate");
         b.Check("VODKA détaché, fenêtre indépendante", b.Until(() => Bench.Free(f.hwnd)));
         b.Check("VODKA vivant après séparation", Bench.Alive(f.pid) && Native.Ask(f.hwnd, 0x8003) == 2);
         b.Check("Scarlett toujours ouvert", !b.App.HasExited);
-        if (Native.IsWindowVisible(b.Main)) b.Expect("accueil", "ouvrir séparément"); else b.Note("Scarlett est caché (zone de notification) après la séparation");
+        if (!b.Until(() => !Native.IsWindowVisible(b.Main), 2000)) b.Expect("accueil", "ouvrir séparément"); else b.Note("Scarlett est caché (zone de notification) après la séparation");
         b.CloseApp();
         b.Check("VODKA vivant après la fermeture de Scarlett", Bench.Alive(f.pid) && Bench.Free(f.hwnd));
     }
@@ -407,16 +490,44 @@ static class Tests
     {
         Launched(b, "accueil");
         b.Click("VodkaCard"); var f = b.ExpectEmbedded("carte VODKA");
-        b.CloseApp(); Thread.Sleep(500);
-        b.Check("VODKA vivant et détaché après fermeture de Scarlett", Bench.Alive(f.pid) && Bench.Free(f.hwnd));
+        b.CloseBoth("VODKA", f);
     }
     static void C3(Bench b)
     {
         Launched(b, "accueil");
         b.Click("VodkaCard"); var f = b.ExpectEmbedded("carte VODKA");
-        b.Click("VodkaBack"); b.Expect("accueil", "VODKA > retour");
-        b.CloseApp(); Thread.Sleep(500);
-        b.Check("fermeture depuis l'accueil : VODKA vivant et détaché", Bench.Alive(f.pid) && Bench.Free(f.hwnd));
+        b.Click("EngineBack"); b.Expect("accueil", "VODKA > retour");
+        b.CloseBoth("VODKA, depuis l'accueil", f);
+    }
+    // Il finit un travail ou pose une question : sa fenetre lui est rendue, et Scarlett se ferme quand meme.
+    static void C4(Bench b)
+    {
+        if (Bench.Mock) { b.SkipIt("non imité par -Mock"); return; }
+        File.WriteAllText(Path.Combine(b.VodkaDir, "fake-mode.txt"), "stay");
+        Launched(b, "accueil");
+        b.Click("VodkaCard"); var f = b.ExpectEmbedded("carte VODKA");
+        b.CloseApp();
+        b.Check("VODKA occupé : vivant, dans sa propre fenêtre", Bench.Alive(f.pid) && b.Until(() => Bench.Free(f.hwnd), 2000));
+    }
+    // Il se range a cote de l'heure au lieu de quitter : il y reste.
+    static void C5(Bench b)
+    {
+        if (Bench.Mock) { b.SkipIt("non imité par -Mock"); return; }
+        File.WriteAllText(Path.Combine(b.VodkaDir, "fake-mode.txt"), "tray");
+        Launched(b, "accueil");
+        b.Click("VodkaCard"); var f = b.ExpectEmbedded("carte VODKA");
+        b.CloseApp();
+        b.Check("VODKA rangé : vivant, et toujours caché", Bench.Alive(f.pid) && Native.IsWindow(f.hwnd) && !Native.IsWindowVisible(f.hwnd) && Native.GetAncestor(f.hwnd, 1) == Native.GetDesktopWindow());
+    }
+    // Une partie tourne : rien n'est ferme.
+    static void C6(Bench b)
+    {
+        if (Bench.Mock) { b.SkipIt("non imité par -Mock"); return; }
+        Launched(b, "accueil");
+        b.Click("VodkaCard"); var f = b.ExpectEmbedded("carte VODKA");
+        var game = b.StartVodkaGame(); Thread.Sleep(1500);
+        b.CloseApp();
+        b.Check("partie VODKA vivante, launcher rendu à lui-même", !game.HasExited && Bench.Alive(f.pid) && b.Until(() => Bench.Free(f.hwnd), 2000));
     }
 
     // VODKA s'agrandit depuis sa propre barre de titre : il reecrit son style. Scarlett s'agrandit a sa place, puis revient.
@@ -435,8 +546,7 @@ static class Tests
             b.Check(what + " : la fenêtre VODKA a survécu", Bench.Alive(f.pid) && Native.IsWindow(f.hwnd));
             var g = b.ExpectEmbedded(what); b.Check(what + " : même processus", g.pid == f.pid);
         }
-        b.CloseApp();
-        b.Check("VODKA vivant et détaché après fermeture de Scarlett", Bench.Alive(f.pid) && Bench.Free(f.hwnd));
+        b.CloseBoth("VODKA agrandi puis revenu", f);
     }
     // Fermer Scarlett juste apres que VODKA s'est agrandi, avant que Scarlett ait pu reagir.
     static void M2(Bench b)
@@ -446,8 +556,7 @@ static class Tests
         b.Click("VodkaCard"); var f = b.ExpectEmbedded("carte VODKA");
         b.MayBeOnScreen = true;
         Native.PostMessage(f.hwnd, 0x8005, IntPtr.Zero, IntPtr.Zero); Thread.Sleep(100);
-        b.CloseApp(); Thread.Sleep(500);
-        b.Check("fermeture juste après l'agrandissement : VODKA vivant et détaché", Bench.Alive(f.pid) && Bench.Free(f.hwnd));
+        b.CloseBoth("VODKA tout juste agrandi", f);
     }
 
     static readonly Dictionary<string, object> Old = new()
@@ -460,16 +569,22 @@ static class Tests
         var now = DateTime.Now;
         Bench.WriteSaves(b.VodkaSaves, "vieux-vodka", now.AddDays(-2)); Bench.WriteSaves(b.LarpSaves, "larp-recent", now.AddDays(-1));
         string oldVodka = Bench.Read(b.VodkaSaves), larp = Bench.Read(b.LarpSaves);
+        // Image reglee dans le jeu (F10) : Scarlett n'y touche plus.
+        var script = Path.Combine(b.LarpDir, "bin", "launch.ps1"); File.WriteAllText(script, "# >>> Scarlett Launcher\r\n$env:LARP_CONTROLS = 'pad'\r\n# <<< Scarlett Launcher\r\n" + File.ReadAllText(script));
+        var ini = Path.Combine(b.LarpDir, "data", "7952987A", "settings.ini");
+        File.WriteAllText(ini, "[picture]\nupscaler_mode = native\ntexture_detail = 2 levels down\n"); var picture = File.ReadAllText(ini);
         Launched(b, "accueil");
         b.Click("LarpCard"); b.Expect("larp", "carte larp");
         b.Click("LarpBack"); b.Expect("accueil", "larp > retour");
+        b.Answer = "Prendre celle de larp"; // deux parties que Scarlett n'a jamais vues ensemble
         b.Click("VodkaCard"); var f = b.ExpectEmbedded("carte VODKA");
+        b.Check("question posée", b.Asked == 1, b.Asked + "");
         b.Check("sauvegarde larp (plus récente) copiée vers VODKA", b.Until(() => Bench.Read(b.VodkaSaves) == larp, 3000), Bench.Read(b.VodkaSaves));
         b.Check("ancienne sauvegarde VODKA mise de côté", b.HasBackup(oldVodka));
         b.Check("LastEngine = vodka", b.CfgIs("LastEngine", "vodka"));
 
         Bench.WriteSaves(b.VodkaSaves, "vodka-recent", now.AddMinutes(-1)); var vodka = Bench.Read(b.VodkaSaves);
-        b.Click("VodkaBack"); b.Expect("accueil", "VODKA > retour");
+        b.Click("EngineBack"); b.Expect("accueil", "VODKA > retour");
         b.Click("LarpCard"); b.Expect("larp", "carte larp");
         b.Need("bouton Jouer prêt", b.Until(() => b.TextOf("PlayBtn").Contains("Jouer")), b.TextOf("PlayBtn") + " / " + b.TextOf("Status"));
         b.Click("PlayBtn"); // faux launch.ps1 : attend 3 s puis s'arrete
@@ -477,9 +592,12 @@ static class Tests
         b.Check("ancienne sauvegarde larp mise de côté", b.HasBackup(larp));
         b.Check("LastEngine = larp", b.CfgIs("LastEngine", "larp"));
         b.Check("le faux jeu s'est arrêté", b.Until(() => b.TextOf("PlayBtn").Contains("Jouer"), 20000), b.TextOf("PlayBtn"));
+        b.Check("anciennes options de Scarlett retirées du script de larp", !File.ReadAllText(script).Contains("Launcher") && File.ReadAllText(script).Contains("Start-Sleep 3"), File.ReadAllText(script));
+        b.Check("réglages d'image du joueur intacts après une partie", File.ReadAllText(ini) == picture, File.ReadAllText(ini));
         b.Click("LarpBack"); b.Expect("accueil", "larp > retour");
         b.Click("VodkaCard"); var g = b.ExpectEmbedded("retour sur VODKA");
         b.Check("même processus VODKA", g.pid == f.pid);
+        b.Check("plus aucune question ensuite", b.Asked == 1, b.Asked + "");
         b.CloseApp();
         foreach (var kv in Old)
         {
@@ -510,8 +628,9 @@ static class Tests
     {
         Bench.WriteSaves(b.LarpSaves, "larp-recent", DateTime.Now.AddDays(-1)); Bench.WriteSaves(b.VodkaSaves, "vodka-vieux", DateTime.Now.AddDays(-2));
         string v = Bench.Read(b.VodkaSaves), l = Bench.Read(b.LarpSaves);
+        b.Answer = "Prendre celle de larp";
         Launched(b, "accueil");
-        using (new FileStream(Path.Combine(b.LarpSaves, "partie0001"), FileMode.Open, FileAccess.Read, FileShare.None))
+        using (new FileStream(Bench.Story(b.LarpSaves), FileMode.Open, FileAccess.Read, FileShare.None))
         {
             b.Click("VodkaCard");
             b.Check("échec de copie : un message, ou VODKA ouvert quand même", b.Until(() => b.Page() == "vodka" || b.Has("MenuNote") && b.TextOf("MenuNote") != "", 8000), b.Page() + " / " + b.TextOf("MenuNote"));
@@ -519,8 +638,55 @@ static class Tests
         }
         b.Check("échec de copie : sauvegarde VODKA intacte", Bench.Read(b.VodkaSaves) == v, Bench.Read(b.VodkaSaves));
         b.Check("échec de copie : sauvegarde larp intacte", Bench.Read(b.LarpSaves) == l);
-        if (b.Has("VodkaBack")) b.Click("VodkaBack");
+        if (b.Has("EngineBack")) b.Click("EngineBack");
         b.Expect("accueil", "après l'échec de copie");
+        b.CloseApp();
+    }
+
+    // Nouvelle partie commencee avec VODKA : elle est plus recente, mais ce n'est pas la suite de celle de larp. Scarlett demande.
+    static void D6(Bench b)
+    {
+        if (Bench.Mock) { b.SkipIt("non imité par -Mock"); return; }
+        Bench.WriteSaves(b.LarpSaves, "soixante-heures", DateTime.Now.AddDays(-1), 2691); Bench.WriteSaves(b.VodkaSaves, "nouvelle-partie", DateTime.Now.AddMinutes(-5), 2);
+        string larp = Bench.Read(b.LarpSaves), vodka = Bench.Read(b.VodkaSaves);
+        Launched(b, "accueil");
+        b.Click("LarpCard"); b.Expect("larp", "carte larp");
+        b.Need("bouton Jouer prêt", b.Until(() => b.TextOf("PlayBtn").Contains("Jouer")), b.TextOf("PlayBtn"));
+        b.Answer = "Garder celle de larp"; b.Click("PlayBtn");
+        b.Check("question posée", b.Until(() => b.Asked == 1, 6000), b.Asked + "");
+        b.Need("larp lancé avec sa partie", b.CfgIs("LastEngine", "larp"));
+        b.Check("les deux parties sont intactes", Bench.Read(b.LarpSaves) == larp && Bench.Read(b.VodkaSaves) == vodka);
+        b.Need("le faux jeu s'est arrêté", b.Until(() => b.TextOf("PlayBtn").Contains("Jouer"), 20000), b.TextOf("PlayBtn"));
+        b.CloseApp();
+    }
+    static void D7(Bench b)
+    {
+        if (Bench.Mock) { b.SkipIt("non imité par -Mock"); return; }
+        Bench.WriteSaves(b.LarpSaves, "nouvelle-partie", DateTime.Now.AddMinutes(-5), 2); Bench.WriteSaves(b.VodkaSaves, "soixante-heures", DateTime.Now.AddDays(-1), 2691);
+        string larp = Bench.Read(b.LarpSaves), vodka = Bench.Read(b.VodkaSaves);
+        Launched(b, "accueil");
+        b.Answer = "Prendre celle de larp"; b.Click("VodkaCard"); b.ExpectEmbedded("carte VODKA, partie larp choisie");
+        b.Check("une seule question", b.Asked == 1, b.Asked + "");
+        b.Check("partie larp copiée, celle de VODKA mise de côté", Bench.Read(b.VodkaSaves) == larp && b.HasBackup(vodka));
+        b.CloseApp();
+    }
+
+    // Joue avec VODKA sans passer par Scarlett, alors que larp est le dernier moteur lance d'ici : la suite revient quand meme, sans question.
+    static void D8(Bench b)
+    {
+        if (Bench.Mock) { b.SkipIt("non imité par -Mock"); return; }
+        Bench.WriteSaves(b.LarpSaves, "depart", DateTime.Now.AddDays(-1));
+        Launched(b, "accueil");
+        b.Click("VodkaCard"); var f = b.ExpectEmbedded("carte VODKA"); b.QuitFake(f); b.Expect("accueil", "VODKA fermé");
+        b.Click("LarpCard"); b.Expect("larp", "carte larp");
+        b.Need("bouton Jouer prêt", b.Until(() => b.TextOf("PlayBtn").Contains("Jouer")), b.TextOf("PlayBtn"));
+        b.Click("PlayBtn"); b.Need("LastEngine = larp", b.CfgIs("LastEngine", "larp", 8000));
+        b.Need("le faux jeu s'est arrêté", b.Until(() => b.TextOf("PlayBtn").Contains("Jouer"), 20000), b.TextOf("PlayBtn"));
+        Bench.WriteSaves(b.VodkaSaves, "joue-hors-de-scarlett", DateTime.Now.AddMinutes(-1)); var played = Bench.Read(b.VodkaSaves);
+        b.Click("PlayBtn");
+        b.Check("partie jouée hors de Scarlett ramenée dans larp", b.Until(() => Bench.Read(b.LarpSaves) == played, 6000), Bench.Read(b.LarpSaves));
+        b.Check("sans question", b.Asked == 0, b.Asked + "");
+        b.Need("le faux jeu s'est arrêté (2)", b.Until(() => b.TextOf("PlayBtn").Contains("Jouer"), 20000), b.TextOf("PlayBtn"));
         b.CloseApp();
     }
 
@@ -532,13 +698,14 @@ static class Tests
         string old = Bench.Read(b.VodkaSaves);
         Launched(b, "accueil");
         b.Click("VodkaCard"); var f = b.ExpectEmbedded("carte VODKA");
-        b.Click("VodkaBack"); b.Expect("accueil", "VODKA > retour");
+        b.Click("EngineBack"); b.Expect("accueil", "VODKA > retour");
         b.Click("LarpCard"); b.Expect("larp", "carte larp");
         b.Click("PlayBtn"); b.Need("LastEngine = larp", b.CfgIs("LastEngine", "larp", 8000));
         b.Need("le faux jeu s'est arrêté", b.Until(() => b.TextOf("PlayBtn").Contains("Jouer"), 20000), b.TextOf("PlayBtn"));
         Bench.WriteSaves(b.LarpSaves, "larp-rejoue", DateTime.Now); string larp = Bench.Read(b.LarpSaves);
+        b.Answer = "Prendre celle de larp";
         b.Click("LarpBack"); b.Expect("accueil", "larp > retour");
-        using (new FileStream(Path.Combine(b.LarpSaves, "partie0001"), FileMode.Open, FileAccess.Read, FileShare.None))
+        using (new FileStream(Bench.Story(b.LarpSaves), FileMode.Open, FileAccess.Read, FileShare.None))
         {
             b.Click("VodkaCard");
             b.Check("copie impossible : un message", b.Until(() => b.TextOf("MenuNote").Contains("sauvegarde"), 4000), b.TextOf("MenuNote"));
@@ -556,7 +723,7 @@ static class Tests
     // Bug de la 1.7.0 : "Retour au menu" depuis VODKA ramenait sur la page de larp au lieu de l'accueil commun.
     static void BackGoesHome(Bench b)
     {
-        b.Click("VodkaBack"); bool larp = false; var sw = Stopwatch.StartNew();
+        b.Click("EngineBack"); bool larp = false; var sw = Stopwatch.StartNew();
         while (sw.ElapsedMilliseconds < 2500) { larp |= b.Has("PlayBtn"); Thread.Sleep(50); }
         b.Check("Retour au menu depuis VODKA n'affiche jamais la page de larp", !larp);
         b.Expect("accueil", "Retour au menu depuis VODKA");
@@ -580,7 +747,7 @@ static class Tests
     static void E2(Bench b)
     {
         b.Launch(); b.ExpectEmbedded("démarrage avec VODKA retenu", 45000);
-        b.Click("VodkaBack"); b.Expect("accueil", "VODKA > retour");
+        b.Click("EngineBack"); b.Expect("accueil", "VODKA > retour");
         b.Check("Retenir mon choix est coché", b.Ticked("RememberChk") == true);
         b.CloseApp(); b.Check("Engine reste vodka", b.CfgIs("Engine", "vodka"));
     }
@@ -640,7 +807,7 @@ static class Tests
     {
         Launched(b, "accueil");
         b.Click("VodkaCard"); var f = b.ExpectEmbedded("carte VODKA");
-        b.Click("VodkaBack"); b.Expect("accueil", "VODKA > retour");
+        b.Click("EngineBack"); b.Expect("accueil", "VODKA > retour");
         b.QuitFake(f); Thread.Sleep(2500); b.Expect("accueil", "VODKA fermé depuis l'accueil");
         b.Click("VodkaCard"); var g = b.ExpectEmbedded("rouvrir VODKA"); b.Check("nouveau processus", g.pid != f.pid);
         b.CloseApp();
@@ -772,12 +939,234 @@ static class Tests
         b.CloseApp();
     }
 
+    // La carte conseillee, et elle seule.
+    static void OnlyAdvised(Bench b, string card)
+    {
+        var advised = new[] { "LarpCard", "WingVinCard", "SuspectCard", "VodkaCard" }.Where(c => b.Has(c) && b.El(c).Current.HelpText.StartsWith("Conseillé")).ToList();
+        b.Check("conseillé : " + card + " seulement", advised.SequenceEqual(new[] { card }), string.Join(" ", advised));
+    }
+
+    // ---- WingVIn
+    static void PutWingVin(Bench b)
+    {
+        b.Guest = "wingvin";
+        Directory.CreateDirectory(b.WingDir);
+        File.Copy(Path.Combine(Bench.Bin, "vodka-launcher.exe"), Path.Combine(b.WingDir, "WingVIn.exe"));
+        File.WriteAllText(Path.Combine(b.WingDir, "installed.txt"), "pengvin-update 1\nserial 1\nversion 9.9.9\n");
+    }
+
+    // Installation en un clic, ouverture dans Scarlett, sauvegarde qui suit entre larp, WingVIn et VODKA.
+    static void W1(Bench b)
+    {
+        if (Bench.Mock) { b.SkipIt("non imité par -Mock"); return; }
+        b.Guest = "wingvin";
+        var package = new WingVinPackage("9.9.9", new Dictionary<string, byte[]> { ["WingVIn.exe"] = File.ReadAllBytes(Path.Combine(Bench.Bin, "vodka-launcher.exe")) }, new Dictionary<string, byte[]> { ["deps/a.dll"] = new byte[10] });
+        b.WingPlan = $"{package.Serve()}|{package.ListSha256}|{package.List.Length}";
+        var now = DateTime.Now;
+        Bench.WriteSaves(b.LarpSaves, "larp-recent", now.AddDays(-1)); var larp = Bench.Read(b.LarpSaves);
+        Launched(b, "accueil");
+        b.Check("carte WingVIn proposée sur une RX 7900 XTX", b.Until(() => b.Has("WingVinCard"), 3000));
+        b.Check("moteurs NVIDIA repliés", !b.Has("SuspectCard") && !b.Has("VodkaCard"));
+        b.ShowOthers(); OnlyAdvised(b, "WingVinCard");
+        b.Check("WingVIn et Suspect « Nouveau », VODKA « Obsolète »", b.El("WingVinCard").Current.HelpText.Contains("Nouveau") && b.El("SuspectCard").Current.HelpText.Contains("Nouveau")
+            && b.El("VodkaCard").Current.HelpText.Contains("Obsolète") && !b.El("LarpCard").Current.HelpText.Contains("Nouveau") && !b.El("LarpCard").Current.HelpText.Contains("Obsolète"));
+        string Why() => b.El("WingVinCard").Current.HelpText;
+        b.Check("la carte dit pourquoi choisir WingVIn", Why().Contains("Plus fluide") && Why().Contains("Ta partie larp te suit"), Why());
+        b.Toggle("FollowChk"); b.Check("sauvegarde qui ne suit plus : plus promise", b.Until(() => !Why().Contains("te suit"), 3000), Why());
+        b.Toggle("FollowChk"); b.Check("cochée à nouveau : promise à nouveau", b.Until(() => Why().Contains("te suit"), 3000), Why());
+        b.Click("WingVinCard"); var f = b.ExpectEmbedded("installer puis ouvrir WingVIn", 30000);
+        b.Check("WingVIn installé", File.Exists(Path.Combine(b.WingDir, "installed.txt")) && File.Exists(Path.Combine(b.WingDir, "deps", "a.dll")));
+        b.Check("jeu déjà choisi repris dans WingVIn", File.ReadAllText(Path.Combine(b.WingDir, "config.toml")).Contains("game = \"" + Path.Combine(b.Dir, "game").Replace("\\", "\\\\") + "\""));
+        b.Check("sauvegarde larp copiée vers WingVIn", Bench.Read(b.WingSaves) == larp, Bench.Read(b.WingSaves));
+        b.Check("LastEngine = wingvin", b.CfgIs("LastEngine", "wingvin"));
+
+        b.Click("EngineBack"); b.Expect("accueil", "WingVIn > retour");
+        b.Check("WingVIn toujours ouvert après le retour", Bench.Alive(f.pid));
+        b.Click("VodkaCard");
+        b.Check("VODKA refusé tant que WingVIn est dans Scarlett", b.Until(() => b.TextOf("MenuNote").Contains("WingVIn est encore ouvert"), 4000), b.TextOf("MenuNote"));
+        b.Click("WingVinCard"); var g = b.ExpectEmbedded("reprendre WingVIn"); b.Check("même processus WingVIn", g.pid == f.pid);
+        Bench.WriteSaves(b.WingSaves, "wingvin-recent", now.AddMinutes(-1)); var wing = Bench.Read(b.WingSaves);
+        // Une partie separee, que WingVIn range a cote : elle ne doit ni partir, ni disparaitre.
+        var other = Path.Combine(b.WingSaves, "0009000000000001", "00000000-0000-0000-0000-00007952987a.playthroughs", "Partie 2", "0"); Directory.CreateDirectory(Path.GetDirectoryName(other)); File.WriteAllText(other, "autre partie");
+        b.QuitFake(g); b.Expect("accueil", "WingVIn fermé");
+
+        // De WingVIn a VODKA, sans passer par larp.
+        b.Guest = "vodka";
+        b.Click("VodkaCard"); var v = b.ExpectEmbedded("carte VODKA");
+        b.Check("sauvegarde WingVIn copiée vers VODKA", b.Until(() => Bench.Read(b.VodkaSaves) == wing, 3000), Bench.Read(b.VodkaSaves));
+        b.QuitFake(v); b.Expect("accueil", "VODKA fermé");
+        b.Guest = "wingvin";
+        b.Click("WingVinCard"); g = b.ExpectEmbedded("carte WingVIn");
+        b.QuitFake(g); b.Expect("accueil", "WingVIn fermé");
+
+        // Puis larp.
+        b.Click("LarpCard"); b.Expect("larp", "carte larp");
+        b.Need("bouton Jouer prêt", b.Until(() => b.TextOf("PlayBtn").Contains("Jouer")), b.TextOf("PlayBtn"));
+        b.Click("PlayBtn");
+        b.Check("Jouer : sauvegarde WingVIn revenue dans larp", b.Until(() => Bench.Read(b.LarpSaves) == wing, 6000), Bench.Read(b.LarpSaves));
+        b.Check("ancienne sauvegarde larp mise de côté", b.HasBackup(larp));
+        b.Check("LastEngine = larp", b.CfgIs("LastEngine", "larp"));
+        b.Check("le faux jeu s'est arrêté", b.Until(() => b.TextOf("PlayBtn").Contains("Jouer"), 20000), b.TextOf("PlayBtn"));
+        Bench.WriteSaves(b.LarpSaves, "larp-suite", now);
+        b.Click("LarpBack"); b.Expect("accueil", "larp > retour");
+        b.Click("WingVinCard"); b.ExpectEmbedded("retour dans WingVIn");
+        b.Check("larp jamais lancé : départ adapté au PC", File.ReadAllText(Path.Combine(b.LarpDir, "data", "7952987A", "settings.ini")).Contains("upscaler = fsr"));
+        b.Check("partie larp revenue, partie séparée de WingVIn toujours là", b.Until(() => Bench.Read(b.WingSaves).Contains("larp-suite"), 3000) && File.ReadAllText(other) == "autre partie", Bench.Read(b.WingSaves));
+        b.Check("aucune question posée dans un parcours normal", b.Asked == 0, b.Asked + "");
+        b.CloseApp();
+    }
+
+    // WingVIn retenu : ouvert des le demarrage ; il se ferme avec Scarlett.
+    static void W2(Bench b)
+    {
+        if (Bench.Mock) { b.SkipIt("non imité par -Mock"); return; }
+        PutWingVin(b);
+        b.Launch(); var f = b.ExpectEmbedded("démarrage avec WingVIn retenu", 45000);
+        b.Click("EngineBack"); b.Expect("accueil", "WingVIn > retour");
+        b.Check("Retenir mon choix est coché", b.Ticked("RememberChk") == true);
+        b.CloseBoth("WingVIn", f);
+        b.Check("Engine reste wingvin", b.CfgIs("Engine", "wingvin"));
+    }
+
+    // Partie WingVIn en cours (verrou pose sur ses sauvegardes) : ni larp, ni VODKA, ni copie de sauvegarde.
+    static void W3(Bench b)
+    {
+        if (Bench.Mock) { b.SkipIt("non imité par -Mock"); return; }
+        PutWingVin(b);
+        Bench.WriteSaves(b.LarpSaves, "larp-recent", DateTime.Now.AddDays(-1)); Bench.WriteSaves(b.WingSaves, "wingvin-vieux", DateTime.Now.AddDays(-2));
+        string larp = Bench.Read(b.LarpSaves), wing = Bench.Read(b.WingSaves);
+        using (var held = new FileStream(Path.Combine(b.WingDir, "saves", "7952987A", "instance.lock"), FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite))
+        {
+            held.Lock(0, long.MaxValue);
+            Launched(b, "accueil");
+            foreach (var card in new[] { "WingVinCard", "VodkaCard" })
+            {
+                b.Click(card);
+                b.Check(card + " : message", b.Until(() => b.TextOf("MenuNote").Contains("tourne déjà avec WingVIn"), 4000), b.TextOf("MenuNote"));
+                b.Expect("accueil", card + " pendant une partie WingVIn");
+            }
+            b.Click("LarpCard"); b.Expect("larp", "carte larp pendant une partie WingVIn");
+            b.Need("bouton Jouer prêt", b.Until(() => b.TextOf("PlayBtn").Contains("Jouer")), b.TextOf("PlayBtn"));
+            b.Click("PlayBtn"); Thread.Sleep(1500);
+            b.Check("larp pas lancé", Equals(b.Cfg("LastEngine"), ""), b.Cfg("LastEngine") + "");
+            b.Check("sauvegardes intactes", Bench.Read(b.LarpSaves) == larp && Bench.Read(b.WingSaves) == wing);
+            b.Check("rien n'a été ouvert", b.FakeCount == 0);
+        }
+        b.Click("LarpBack"); b.Expect("accueil", "larp > retour");
+        b.Answer = "Prendre celle de larp";
+        b.Click("WingVinCard"); var f = b.ExpectEmbedded("WingVIn une fois la partie finie");
+        b.Check("sauvegarde larp copiée vers WingVIn", b.Until(() => Bench.Read(b.WingSaves) == larp, 3000), Bench.Read(b.WingSaves));
+        // Partie lancee depuis Scarlett : le fermer ne touche ni au jeu, ni a WingVIn.
+        using var again = new FileStream(Path.Combine(b.WingDir, "saves", "7952987A", "instance.lock"), FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite);
+        again.Lock(0, long.MaxValue);
+        b.CloseApp();
+        b.Check("Scarlett fermé pendant une partie : WingVIn vivant, dans sa propre fenêtre", Bench.Alive(f.pid) && b.Until(() => Bench.Free(f.hwnd), 2000));
+    }
+
+    // ---- Suspect
+    static void OnNvidia(Bench b)
+    {
+        b.Guest = "suspect"; b.Gpu = "nvidia";
+        File.WriteAllText(Path.Combine(b.LarpDir, "BUILD.txt"), "larp v9.9.0 Windows NVIDIA\r\n"); // sinon Scarlett previent que cette version de larp est pour AMD
+    }
+    static void PutSuspect(Bench b)
+    {
+        OnNvidia(b);
+        Directory.CreateDirectory(b.SuspectDir);
+        File.Copy(Path.Combine(Bench.Bin, "vodka-launcher.exe"), Path.Combine(b.SuspectDir, "Suspect-Launcher.exe"));
+    }
+
+    // Carte NVIDIA : installation en un clic, ouverture dans Scarlett, sauvegarde qui suit avec ses deux moteurs.
+    static void S1(Bench b)
+    {
+        if (Bench.Mock) { b.SkipIt("non imité par -Mock"); return; }
+        OnNvidia(b);
+        var exe = File.ReadAllBytes(Path.Combine(Bench.Bin, "vodka-launcher.exe"));
+        var server = new WingVinPackage("1"); server.Served["Suspect-Launcher.exe"] = exe;
+        b.SuspectPlan = $"{server.Serve()}Suspect-Launcher.exe|{WingVinPackage.Hex(exe)}|{exe.Length}";
+        var now = DateTime.Now;
+        Bench.WriteSaves(b.LarpSaves, "larp-recent", now.AddDays(-1)); var larp = Bench.Read(b.LarpSaves);
+        Launched(b, "accueil");
+        b.Need("carte Suspect affichée", b.Until(() => b.Has("SuspectCard"), 3000)); OnlyAdvised(b, "SuspectCard");
+        b.Check("ni VODKA ni WingVIn proposés", !b.Has("VodkaCard") && !b.Has("WingVinCard") && !b.Has("OthersBtn"));
+        var why = b.El("SuspectCard").Current.HelpText; b.Check("la carte dit pourquoi choisir Suspect", why.Contains("Stable") && why.Contains("Ta partie larp te suit"), why);
+        b.Click("SuspectCard"); var f = b.ExpectEmbedded("installer puis ouvrir Suspect", 30000);
+        b.Check("seul son programme est installé", Directory.GetFiles(b.SuspectDir, "*.exe*").Length == 1);
+        b.Check("jeu déjà choisi repris dans Suspect", Equals(((Dictionary<string, object>)new JavaScriptSerializer().DeserializeObject(File.ReadAllText(Path.Combine(b.SuspectHome, "launcher", "config.json"))))["game_dir"], Path.Combine(b.Dir, "game")));
+        b.Check("sauvegarde larp copiée pour Classic et pour Native", Bench.Read(b.ClassicSaves) == larp && Bench.Read(b.NativeSaves) == larp, Bench.Read(b.ClassicSaves) + " / " + Bench.Read(b.NativeSaves));
+        b.Check("LastEngine = suspect", b.CfgIs("LastEngine", "suspect"));
+        b.Click("EngineBack"); b.Expect("accueil", "Suspect > retour");
+        b.Click("SuspectCard"); var g = b.ExpectEmbedded("reprendre Suspect"); b.Check("même processus Suspect", g.pid == f.pid);
+        Bench.WriteSaves(b.NativeSaves, "native-recent", now.AddMinutes(-1)); var native = Bench.Read(b.NativeSaves);
+        b.QuitFake(g); b.Expect("accueil", "Suspect fermé");
+
+        b.Click("LarpCard"); b.Expect("larp", "carte larp");
+        b.Need("bouton Jouer prêt", b.Until(() => b.TextOf("PlayBtn").Contains("Jouer")), b.TextOf("PlayBtn"));
+        b.Click("PlayBtn");
+        b.Check("Jouer : la partie de Native est revenue dans larp", b.Until(() => Bench.Read(b.LarpSaves) == native, 6000), Bench.Read(b.LarpSaves));
+        b.Check("ancienne sauvegarde larp mise de côté", b.HasBackup(larp));
+        b.Check("le faux jeu s'est arrêté", b.Until(() => b.TextOf("PlayBtn").Contains("Jouer"), 20000), b.TextOf("PlayBtn"));
+        Bench.WriteSaves(b.LarpSaves, "larp-nouveau", now); var later = Bench.Read(b.LarpSaves);
+        b.Click("LarpBack"); b.Expect("accueil", "larp > retour");
+        b.Click("SuspectCard"); b.ExpectEmbedded("retour dans Suspect");
+        b.Check("aucune question dans un parcours normal", b.Asked == 0, b.Asked + "");
+        b.Check("partie larp copiée pour Classic et pour Native", b.Until(() => Bench.Read(b.NativeSaves) == later && Bench.Read(b.ClassicSaves) == later, 3000), Bench.Read(b.NativeSaves) + " / " + Bench.Read(b.ClassicSaves));
+        b.CloseApp();
+    }
+
+    // Suspect retenu, avec un ancien VODKA encore la : ouvert des le demarrage ; il se ferme avec Scarlett.
+    static void S2(Bench b)
+    {
+        if (Bench.Mock) { b.SkipIt("non imité par -Mock"); return; }
+        PutSuspect(b);
+        b.Launch(); var f = b.ExpectEmbedded("démarrage avec Suspect retenu", 45000);
+        b.Click("EngineBack"); b.Expect("accueil", "Suspect > retour");
+        b.Check("Retenir mon choix est coché", b.Ticked("RememberChk") == true);
+        b.Check("VODKA reste affiché pour qui l'a déjà", b.Has("VodkaCard")); OnlyAdvised(b, "SuspectCard");
+        var why = b.El("SuspectCard").Current.HelpText; b.Check("la carte promet la partie VODKA", why.Contains("Ta partie VODKA te suit"), why);
+        b.CloseBoth("Suspect", f);
+        b.Check("Engine reste suspect", b.CfgIs("Engine", "suspect"));
+    }
+
+    // Partie Suspect Native en cours : ni larp, ni VODKA, ni copie. La preparation des shaders qui continue apres la partie ne bloque rien.
+    static void S3(Bench b)
+    {
+        if (Bench.Mock) { b.SkipIt("non imité par -Mock"); return; }
+        PutSuspect(b);
+        Bench.WriteSaves(b.LarpSaves, "larp-recent", DateTime.Now.AddDays(-1)); Bench.WriteSaves(b.NativeSaves, "native-vieux", DateTime.Now.AddDays(-2));
+        string larp = Bench.Read(b.LarpSaves), native = Bench.Read(b.NativeSaves);
+        using (var game = b.StartNative(true))
+        {
+            Launched(b, "accueil");
+            foreach (var card in new[] { "SuspectCard", "VodkaCard" })
+            {
+                b.Click(card);
+                b.Check(card + " : message", b.Until(() => b.TextOf("MenuNote").Contains("tourne déjà avec Suspect"), 4000), b.TextOf("MenuNote"));
+                b.Expect("accueil", card + " pendant une partie Suspect");
+            }
+            b.Click("LarpCard"); b.Expect("larp", "carte larp pendant une partie Suspect");
+            b.Need("bouton Jouer prêt", b.Until(() => b.TextOf("PlayBtn").Contains("Jouer")), b.TextOf("PlayBtn"));
+            b.Click("PlayBtn"); Thread.Sleep(1500);
+            b.Check("larp pas lancé", Equals(b.Cfg("LastEngine"), ""), b.Cfg("LastEngine") + "");
+            b.Check("sauvegardes intactes, rien d'ouvert", Bench.Read(b.LarpSaves) == larp && Bench.Read(b.NativeSaves) == native && b.FakeCount == 0);
+            game.Kill(); game.WaitForExit(3000);
+        }
+        using var helper = b.StartNative(false);
+        b.Need("l'assistant a lancé le programme du jeu", b.Until(() => b.NativeCount == 2, 5000), b.NativeCount + "");
+        b.Click("LarpBack"); b.Expect("accueil", "larp > retour");
+        b.Answer = "Prendre celle de larp";
+        b.Click("SuspectCard"); b.ExpectEmbedded("Suspect pendant la préparation des shaders");
+        b.Check("sauvegarde larp copiée vers Native", b.Until(() => Bench.Read(b.NativeSaves) == larp, 3000), Bench.Read(b.NativeSaves));
+        b.CloseApp();
+    }
+
     static Dictionary<string, object> S(string k, object v) => new() { [k] = v };
 
     [STAThread]
     static int Main(string[] args)
     {
         Console.OutputEncoding = Encoding.UTF8;
+        if (HiddenDesktop.Rerun(args) is int done) return done;
         Bench.Bin = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\'); Bench.Root = Path.GetDirectoryName(Bench.Bin);
         Bench.Mock = args.Contains("--mock"); var only = args.Where(a => a != "--mock").ToList();
         Bench.LauncherSource = Path.Combine(Bench.Bin, Bench.Mock ? "Mock Launcher.exe" : "Scarlett Launcher.exe");
@@ -790,17 +1179,20 @@ static class Tests
         var old = new Dictionary<string, object>(Old) { ["CleInconnue"] = "x", ["Playtime"] = new Dictionary<string, object> { ["ancienne-version"] = 42 } };
         var all = new List<(string id, Func<Bench> make, Action<Bench> run)>
         {
-            ("A", () => new Bench("A", false, false), A), ("B", () => new Bench("B", true, false), B),
+            ("A", () => new Bench("A", false, false), A), ("A2", () => new Bench("A2", true, false), A2), ("A3", () => new Bench("A3", true, false), A3), ("B", () => new Bench("B", true, false), B),
             ("C", () => new Bench("C", false, true), C), ("C2", () => new Bench("C2", false, true), C2), ("C3", () => new Bench("C3", false, true), C3),
+            ("C4", () => new Bench("C4", false, true), C4), ("C5", () => new Bench("C5", false, true), C5), ("C6", () => new Bench("C6", false, true), C6),
             ("M1", () => new Bench("M1", false, true), M1), ("M2", () => new Bench("M2", false, true), M2),
             ("D", () => new Bench("D", true, true, old), D), ("D2", () => new Bench("D2", true, true), D2), ("D3", () => new Bench("D3", true, true, S("SaveFollows", false)), D3),
-            ("D4", () => new Bench("D4", true, true), D4), ("D5", () => new Bench("D5", true, true), D5), ("BUG1", () => new Bench("BUG1", true, true), BUG1),
+            ("D4", () => new Bench("D4", true, true), D4), ("D5", () => new Bench("D5", true, true), D5), ("D6", () => new Bench("D6", true, true, S("LastEngine", "vodka")), D6), ("D7", () => new Bench("D7", true, true), D7), ("D8", () => new Bench("D8", true, true), D8), ("BUG1", () => new Bench("BUG1", true, true), BUG1),
             ("E1", () => new Bench("E1", true, true, S("Engine", "larp")), E1), ("E2", () => new Bench("E2", true, true, S("Engine", "vodka")), E2),
             ("E3", () => new Bench("E3", true, true, S("Engine", "larp")), E3), ("E4", () => new Bench("E4", true, true, S("Engine", "vodka")), E4),
             ("E5", () => new Bench("E5", true, true, S("Engine", "larp")), E5), ("E6", () => new Bench("E6", true, true), E6), ("E7", () => new Bench("E7", true, true), E7),
             ("F", () => new Bench("F", false, true), F), ("F2", () => new Bench("F2", false, true), F2), ("G", () => new Bench("G", true, true), G),
             ("G2", () => new Bench("G2", true, true), G2), ("H1", () => new Bench("H1", true, false, S("Engine", "vodka")), H1), ("H2", () => new Bench("H2", false, true), H2), ("H3", () => new Bench("H3", false, true), H3),
             ("R1", () => new Bench("R1", false, true), R1), ("R2", () => new Bench("R2", false, true), R2),
+            ("W1", () => new Bench("W1", true, true), W1), ("W2", () => new Bench("W2", true, false, S("Engine", "wingvin")), W2), ("W3", () => new Bench("W3", true, true), W3),
+            ("S1", () => new Bench("S1", true, false), S1), ("S2", () => new Bench("S2", true, true, S("Engine", "suspect")), S2), ("S3", () => new Bench("S3", true, true), S3),
         };
         var chosen = all.Where(s => only.Count == 0 || only.Any(o => s.id.StartsWith(o, StringComparison.OrdinalIgnoreCase))).ToList();
         if (chosen.Count == 0) { Console.WriteLine("Scénario inconnu. Disponibles : " + string.Join(" ", all.Select(s => s.id))); return 2; }
@@ -813,7 +1205,7 @@ static class Tests
         var lnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Scarlett Launcher.lnk");
         string LnkState() => File.Exists(lnk) ? File.GetLastWriteTimeUtc(lnk).Ticks + "/" + BitConverter.ToString(File.ReadAllBytes(lnk)) : "absent";
         var before = LnkState();
-        var real = new[] { "Scarlett Launcher", "vodka-launcher" }.SelectMany(Process.GetProcessesByName).ToDictionary(p => p.Id, p => Native.PathOf(p.Id));
+        var real = new[] { "Scarlett Launcher", "vodka-launcher", "WingVIn", "Suspect-Launcher" }.SelectMany(Process.GetProcessesByName).ToDictionary(p => p.Id, p => Native.PathOf(p.Id));
         int code = 0;
         foreach (var s in chosen)
         {

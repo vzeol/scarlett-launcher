@@ -36,13 +36,13 @@ $f = Join-Path $bench 'fake'; $r = Join-Path $bench 'runner'
 $wpf = "-r:$fw\WPF\PresentationFramework.dll -r:$fw\WPF\PresentationCore.dll -r:$fw\WPF\WindowsBase.dll -r:$fw\System.Xaml.dll"
 Invoke-Csc 'vodka-launcher.exe (faux)' "-nologo -target:winexe -win32manifest:`"$f\FakeVodka.manifest`" -r:System.dll -r:System.Drawing.dll -r:System.Windows.Forms.dll -out:`"$bin\vodka-launcher.exe`" `"$f\FakeVodka.cs`""
 Invoke-Csc 'idle.exe (faux vodka.exe / larp.exe)' "-nologo -target:winexe -out:`"$bin\idle.exe`" `"$f\Idle.cs`""
-Invoke-Csc 'Mock Launcher.exe' "-nologo -langversion:latest -target:winexe -win32manifest:Scarlett.manifest $wpf -r:System.dll -r:System.Core.dll -r:System.Web.Extensions.dll -out:`"$bin\Mock Launcher.exe`" `"$f\MockLauncher.cs`" VodkaHost.cs"
-Invoke-Csc 'Tests.exe' "-nologo -langversion:latest -target:exe -win32manifest:Scarlett.manifest $wpf -r:$fw\WPF\UIAutomationClient.dll -r:$fw\WPF\UIAutomationTypes.dll -r:System.dll -r:System.Core.dll -r:System.Web.Extensions.dll -r:System.IO.Compression.dll -out:`"$bin\Tests.exe`" `"$r\Tests.cs`""
+Invoke-Csc 'Mock Launcher.exe' "-nologo -langversion:latest -target:winexe -win32manifest:Scarlett.manifest $wpf -r:System.dll -r:System.Core.dll -r:System.Web.Extensions.dll -out:`"$bin\Mock Launcher.exe`" `"$f\MockLauncher.cs`" EngineHost.cs"
+Invoke-Csc 'Tests.exe' "-nologo -langversion:latest -target:exe -win32manifest:Scarlett.manifest $wpf -r:$fw\WPF\UIAutomationClient.dll -r:$fw\WPF\UIAutomationTypes.dll -r:System.dll -r:System.Core.dll -r:System.Web.Extensions.dll -r:System.IO.Compression.dll -out:`"$bin\Tests.exe`" `"$r\Tests.cs`" `"$f\WingVinPackage.cs`" `"$f\HiddenDesktop.cs`""
 
 # Memes sources et memes references que le launcher, avec un autre point d'entree.
 if (-not $ToolsOnly) {
     $unit = ($argsLine -replace '-win32icon:\S+', '') -replace '-target:winexe', '-target:exe -main:ScarlettLauncher.VodkaTests' -replace [regex]::Escape($out), "$bin\UnitTests.exe"
-    Invoke-Csc 'UnitTests.exe' "$unit `"$bench\unit\VodkaTests.cs`" `"$bench\unit\NavigationTests.cs`""
+    Invoke-Csc 'UnitTests.exe' "$unit `"$bench\unit\VodkaTests.cs`" `"$bench\unit\NavigationTests.cs`" `"$bench\unit\WingVinTests.cs`" `"$bench\unit\SuspectTests.cs`" `"$bench\unit\SavesTests.cs`" `"$bench\unit\StartSettingsTests.cs`" `"$f\WingVinPackage.cs`" `"$f\HiddenDesktop.cs`""
 }
 
 # Version de VODKA attendue par ces sources : le faux VODKA l'annonce, pour ne pas declencher la question de mise a jour.
@@ -56,6 +56,7 @@ if (-not $ToolsOnly) {
     $all = (Get-ChildItem "$src\*.cs" | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join "`n"
     $missing = @()
     if ($vodka -notmatch '#if TEST[\s\S]*?TestHome[\s\S]*?#endif') { $missing += 'dossiers VODKA rediriges (Vodka.cs)' }
+    if ($all -notmatch '#if TEST[\s\S]*?LocalAppData => Path\.Combine\(TestHome') { $missing += 'AppData\Local redirige (Core.cs)' }
     if ($all -notmatch 'SCARLETT_TEST_HOME') { $missing += 'SCARLETT_TEST_HOME' }
     if ($all -notmatch 'SCARLETT_TEST_SHIFT') { $missing += 'SCARLETT_TEST_SHIFT' }
     if ($all -notmatch 'Left = -6000;[^\n]*ShowInTaskbar = false') { $missing += 'fenetre hors ecran et hors barre des taches (Left = -6000, ShowInTaskbar = false)' }
